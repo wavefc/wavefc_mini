@@ -2696,7 +2696,7 @@ function mvpHomeCard(){
       const sk=mvpSessKey(s); const done=!!mvpMyVote(sk);
       h+=`<div class="mvp-home${done?' done':''}">
         <div class="mvp-home-t">${done?'✅':'🏆'} ${mvpSessLabel(sk)} 베스트 플레이어 투표${done?' 완료!':''}</div>
-        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 익명 · +3점'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
+        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 익명'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
         <button class="mvp-btn${done?' ghost':''}" onclick="mvpOpenVote('${sk}')">${done?'수정하기':'▶ 투표하기'}</button>
       </div>`;
     });
@@ -2776,7 +2776,7 @@ function mvpRenderVote(){
       <select class="mvp-sel" onchange="mvpSetWorst(this.value)">${wOpts}</select>
       ${wChips}
       <div class="mvp-note">🔒 누가 누구를 뽑았는지는 다른 회원에게 보이지 않아요. 결과는 마감(${mvpDeadlineLabel(D.sk)}) 뒤에 이름 없이 모아서 전해져요.</div>
-      <button class="mvp-btn" style="width:100%;margin-top:10px;" onclick="mvpSubmit()">${D.edit?'수정 완료':'투표 완료 (+3점)'}</button>
+      <button class="mvp-btn" style="width:100%;margin-top:10px;" onclick="mvpSubmit()">${D.edit?'수정 완료':'투표 완료'}</button>
       <div class="mvp-note" style="text-align:center;">⏰ 마감 ${mvpDeadlineLabel(D.sk)} · 마감 전까지 수정 가능</div>
     </div></div>`;
   ov.onclick=mvpCloseVote;
@@ -2818,15 +2818,10 @@ function mvpSubmit(){
   const rec={best:D.order.map(n=>({to:n,r:D.best[n].slice()})), worst:D.worst.to?{to:D.worst.to,r:D.worst.r.slice()}:null, ts:Date.now()};
   const sk=D.sk;
   ROOT.child('mvp_votes').child(sk).child(mvpEnc(my)).set(rec).then(()=>{
-    // 첫 투표만 활동점수 +3 (세션당 1번)
-    const got=(DATA.activity_log||[]).some(r=>r&&r.user===me&&r.type==='mvpvote'&&r.sk===sk);
-    if(!got){
-      const arr=(DATA.activity_log||[]).slice();
-      arr.push({user:me,type:'mvpvote',ts:Date.now(),pts:actPoints('mvpvote'),sk:sk});
-      ROOT.child('activity_log').set(arr);
-    }
+    // (0828_58) 투표 점수 없앰 — 활동점수는 주지 않아요
+    const wasEdit=!!D.edit;
     mvpCloseVote();
-    alert(got?'투표를 수정했어요 ✅':'투표 완료! +3점 ✨\n동료에게 따뜻한 칭찬이 전해질 거예요.');
+    alert(wasEdit?'투표를 수정했어요 ✅':'투표 완료! ✨\n동료에게 따뜻한 칭찬이 전해질 거예요.');
   }).catch(e=>alert('저장에 실패했어요. 잠시 후 다시 시도해주세요.\n('+(e&&e.message||e)+')'));
 }
 
@@ -2950,7 +2945,7 @@ function mvpCheckReminder(){
       <div class="mvp-box-b" style="padding:22px 18px 18px;">
         <div style="font-size:44px;line-height:1;margin-bottom:8px;">🏆</div>
         <div style="font-weight:800;color:#1a3a5c;line-height:1.7;">아직 ${mvpSessLabel(sk)} 베스트 플레이어<br>투표를 안 했어요!</div>
-        <div class="mvp-note" style="margin:6px 0 14px;">⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)}) · 투표하면 +3점</div>
+        <div class="mvp-note" style="margin:6px 0 14px;">⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
         <button class="mvp-btn" style="width:100%;" onclick="mvpCloseVote();mvpOpenVote('${sk}')">▶ 지금 투표하기</button>
         <div class="mvp-link" style="margin-top:10px;display:inline-block;" onclick="mvpCloseVote()">나중에 할게요</div>
       </div></div>`;
@@ -3071,7 +3066,7 @@ function mvpCopyRemind(sk){
   const done=new Set(Object.keys(mvpVotesOf(sk)).map(mvpDec));
   const notYet=mvpPresent(s).filter(n=>mvpUserKeyOf(n)&&!done.has(n));
   const txt='🏆 [WAVE FC] '+mvpSessLabel(sk)+' 베스트 플레이어 투표가 '+mvpDeadlineLabel(sk)+'에 마감돼요!\n'
-    +'아직 안 한 분: '+notYet.join(', ')+'\n함께 뛴 동료 3명에게 칭찬을 남겨주세요 💙 (투표하면 +3점)\n👉 '+MVP_SITE_URL;
+    +'아직 안 한 분: '+notYet.join(', ')+'\n함께 뛴 동료 3명에게 칭찬을 남겨주세요 💙\n👉 '+MVP_SITE_URL;
   const fallback=()=>prompt('아래 문구를 길게 눌러 복사해서 단톡방에 붙여 넣어 주세요.',txt);
   try{ navigator.clipboard.writeText(txt).then(()=>alert('복사했어요! 단톡방에 붙여 넣어 주세요.\n\n'+txt),fallback); }catch(e){ fallback(); }
 }
@@ -11039,7 +11034,7 @@ function pageActivity(){
   // 레벨 안내(진화 단계)
   const guide=`<div class="lv-guide">
     <b>🎮 레벨은 이렇게 올라가요!</b> 활동할 때마다 점수가 쌓이고, 50점마다 레벨이 올라요. <b>총 30레벨</b>까지 있어요!<br>
-    <span style="font-size:12px;color:#567;">⚽ 출석 10점 · 🌱 성장 과제 완료 10점 · 🏆 베스트 투표 3점 · 🎯 퀴즈 정답 2점 · 접속 5점(하루 1회) · 영상 보기 3점 · 파도스냅 3점 · QnA 2점 · 일촌평·댓글 1점</span><br>
+    <span style="font-size:12px;color:#567;">⚽ 출석 10점 · 🌱 성장 과제 완료 10점 · 🎯 퀴즈 정답 2점 · 접속 5점(하루 1회) · 영상 보기 3점 · 파도스냅 3점 · QnA 2점 · 일촌평·댓글 1점</span><br>
     <span style="font-size:12px;color:#e0699a;font-weight:700;">🎁 10·20·30레벨 달성하면 회장님이 사비를 털어 준비한 소정의 상품이 있어요! (선착순 한정)</span>
     <div class="lv-guide-faces">
       ${MILESTONE_FACE_LEVELS.map(l=>`<span class="lv-guide-face">${levelFace(l,48)}<br><span style="font-size:10px;color:#8aa;">Lv.${l}</span></span>`).join('')}
