@@ -1694,6 +1694,39 @@
     body .home-card{padding:6px 7px;}
     body .home-card-h{font-size:12px;}
   }
+
+
+  /* ===== 0828_47 출석: 체크 전 + 휴대폰 한눈에 ===== */
+  .att-unchk{color:#c3ccd3;font-size:18px;}
+  .att-unchk-tag{font-size:9px;font-weight:700;color:#9aa6ae;margin-top:1px;}
+  @media(max-width:680px){
+    body .att-skin .page-h{font-size:15px !important;}
+    body .att-summary{gap:6px;margin:4px 0 2px;}
+    body .att-card{padding:6px 8px;}
+    body .att-card-t{font-size:11px;margin-bottom:2px;}
+    body .att-card-v{font-size:20px;}
+    body .att-list-row{font-size:11px;line-height:1.55;}
+    body .att-top-grid{grid-template-columns:1fr 1fr;gap:0 10px;}
+    body .att-card-yellow .att-top5{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;}
+    body .att-ctrl{gap:5px !important;margin:4px 0 !important;}
+    body .att-ctrl > span,body .att-ctrl select,body .att-ctrl input{font-size:11px !important;padding:3px 8px !important;}
+    body .att-nav{margin:4px 0 !important;gap:4px !important;}
+    body .att-nav span{font-size:15px !important;min-width:0 !important;}
+    body .att-nav .cal-addbtn{font-size:11px;padding:4px 8px;}
+    body .att-scroll{margin-top:4px !important;}
+    body .att-skin .att-table{overflow:visible !important;}
+    body .att-table th,body .att-table td{padding:4px 5px;font-size:11px !important;}
+    body .att-table th *,body .att-table td *{font-size:inherit !important;}
+    body .att-table th > div:first-child{font-size:11px !important;}
+    body .att-table td > span{font-size:13px !important;}
+    body .att-table .att-emoji{font-size:12px !important;}
+    body .att-table .att-unchk{font-size:13px !important;}
+    body .att-table .att-unchk-tag{font-size:8px !important;}
+    /* 이름 칸은 옆으로 밀어도 왼쪽에 붙어 있게 */
+    body .att-table tr > :first-child{position:sticky;left:0;z-index:2;background:#fff;box-shadow:2px 0 0 #d4e2ef;}
+    body .att-table tr:first-child > :first-child{background:#eaf3fb;}
+  }
+
 </style>
 </head>
 <body class="bg-grid">
@@ -9362,6 +9395,8 @@ function pageAttend(){
   let members=roster.slice().sort((a,b)=> String(a.name).localeCompare(String(b.name),'ko'));
 
   const allSessions=sortAttendance(DATA.attendance);
+  // (0828_47) 한 명도 체크 안 된 출석일은 '체크 전' — 결석·출석률·삐용삐용에서 뺌
+  const attChecked=s=>{ const p=s&&s.present; return !!p && typeof p==='object' && Object.keys(p).length>0; };
   if(allSessions.length===0 && !isExec){
     return `<div class="page-h" style="font-size:24px;">✅ 출석 현황</div><div style="padding:20px;color:#8aa;">아직 등록된 출석 기록이 없어요.</div>`;
   }
@@ -9382,6 +9417,10 @@ function pageAttend(){
   allSessions.forEach(s=>{ const k=attMonthKey(s.date); if(!recordedMonths.includes(k)) recordedMonths.push(k); });
   recordedMonths.sort((a,b)=>{ const pa=a.split('-').map(Number), pb=b.split('-').map(Number); return (pb[0]*100+pb[1])-(pa[0]*100+pa[1]); });
   const latestMonth = recordedMonths[0] || nowKey;
+  const checkedMonths=[];
+  allSessions.filter(attChecked).forEach(s=>{ const k=attMonthKey(s.date); if(!checkedMonths.includes(k)) checkedMonths.push(k); });
+  checkedMonths.sort((a,b)=>{ const pa=a.split('-').map(Number), pb=b.split('-').map(Number); return (pb[0]*100+pb[1])-(pa[0]*100+pa[1]); });
+  const statMonth = checkedMonths[0] || latestMonth;
   // 기본 선택월: 미설정이면 기록이 있는 가장 최신 달
   let curMonth=attMonth;
   if(attViewMode==='month' && (!curMonth || !monthSet.includes(curMonth))){
@@ -9408,6 +9447,7 @@ function pageAttend(){
     const joinKey=m.join?attDateKey(m.join):0;
     let hasActive=false, hasRest=false, anyValid=false;
     sessions.forEach(s=>{
+      if(!attChecked(s)) return;
       if(joinKey && attDateKey(s.date)<joinKey) return;
       const raw=(s.present&&s.present[m.name]);
       let st;
@@ -9453,7 +9493,8 @@ function pageAttend(){
     const placeLine = s.place ? `<div style="font-size:9px;color:#8aa;">📍${esc(s.place)}</div>` : '';
     const delLink = isExec ? `<div class="del" style="color:#c0392b;cursor:pointer;font-size:10px;margin-top:1px;" onclick="delAttendSession(${idxMap[si]})">삭제</div>` : '';
     const editLink = isExec ? `<span class="del" style="color:#2176a8;cursor:pointer;font-size:10px;" onclick="editAttendSession(${idxMap[si]})"> 수정</span>` : '';
-    return `<th style="font-size:14px;vertical-align:top;"><div>${esc(attDateLabel(s.date))}</div>${typeLine}${placeLine}${delLink}${editLink}</th>`;
+    const unchk = attChecked(s) ? '' : `<div class="att-unchk-tag">체크 전</div>`;
+    return `<th style="font-size:14px;vertical-align:top;"><div>${esc(attDateLabel(s.date))}</div>${typeLine}${placeLine}${unchk}${delLink}${editLink}</th>`;
   }).join('');
 
   function markHtml(state){
@@ -9506,6 +9547,9 @@ function pageAttend(){
     const cells=sessions.map((s,si)=>{
       const state=stateOf(s);
       const nameJs=name.replace(/'/g,"\\'");
+      if(!attChecked(s) && state!=='PRE'){
+        return `<td class="att-unchk" ${isExec?`style="cursor:pointer;" onclick="openAttPick(${idxMap[si]},'${nameJs}',false)"`:''}>·</td>`;
+      }
       if(state==='PRE'){
         // 가입 전: 클릭 시 '체험'만 추가 가능 (출석으로 인정)
         return `<td ${isExec?`style="cursor:pointer;color:#cdd5db;" onclick="openAttPick(${idxMap[si]},'${nameJs}',true)" title="가입 전 — 체험만 입력 가능"`:'style="color:#d6dde2;"'}>·</td>`;
@@ -9514,6 +9558,7 @@ function pageAttend(){
     }).join('');
     let oCnt=0, denom=0, hasInjury=false, hasPersonal=false, hasRest=false, anyValid=false;
     sessions.forEach(s=>{
+      if(!attChecked(s)) return;  // 체크 전 출석일 제외
       const st=stateOf(s);
       if(st==='PRE') return;      // 가입 전 미입력 제외
       anyValid=true;
@@ -9542,8 +9587,9 @@ function pageAttend(){
     else if(rate>=1) rateEmoji='🥶';
     else rateEmoji='😡';                       // X만으로 구성된 0%
     // 가입 후 유효 세션이 하나도 없으면(=이 기간 전체가 가입 전) 행을 숨김
-    if(!anyValid && joinKey) return '';
-    return `<tr><td style="color:var(--frame-dark);white-space:nowrap;font-size:17px;font-weight:600;">${esc(maskAttName(name))} <span class="att-emoji" title="출석률 ${rate}%">${rateEmoji}</span></td>${cells}<td style="font-size:18px;font-weight:700;color:var(--frame-dark);">${rate}%</td></tr>`;
+    if(joinKey && sessions.every(s=>stateOf(s)==='PRE')) return '';
+    const rateTxt = anyValid ? (rate+'%') : '-';
+    return `<tr><td style="color:var(--frame-dark);white-space:nowrap;font-size:17px;font-weight:600;">${esc(maskAttName(name))} <span class="att-emoji" title="출석률 ${rate}%">${rateEmoji}</span></td>${cells}<td style="font-size:18px;font-weight:700;color:var(--frame-dark);">${rateTxt}</td></tr>`;
   }).filter(Boolean).join('');
 
   const addBtn=isExec?`<button class="cal-addbtn" onclick="addAttendSession()">+ 출석일 추가</button>`:'';
@@ -9560,6 +9606,7 @@ function pageAttend(){
       const joinKey=m.join?attDateKey(m.join):0;
       let oCnt=0, denom=0, anyValid=false, pureO=0, pureD=0;
       sessionList.forEach(s=>{
+        if(!attChecked(s)) return; // 체크 전 출석일 제외
         const raw=(s.present&&s.present[m.name]);
         const preJoin = joinKey && attDateKey(s.date)<joinKey;
         let st;
@@ -9605,8 +9652,8 @@ function pageAttend(){
   }
 
   // 팀 출석률: 가장 최신 달 기준
-  const latestSessions=allSessions.filter(s=>attMonthKey(s.date)===latestMonth);
-  const latestMonthNum=latestMonth.split('-')[1];
+  const latestSessions=allSessions.filter(s=>attChecked(s) && attMonthKey(s.date)===statMonth);
+  const latestMonthNum=statMonth.split('-')[1];
   const teamRate=calcStats(latestSessions).teamRate;
 
   // 공동 순위 메달 부여 + TOP6 카드 HTML 생성 헬퍼
@@ -9676,7 +9723,7 @@ function pageAttend(){
   const monthOpts=monthSet.map(k=>`<option value="${k}" ${k===curMonth?'selected':''}>${attMonthLabel(k)}</option>`).join('');
   const tabStyle=on=>`padding:6px 16px;border-radius:0;border:2px solid #1a3a5c;cursor:pointer;font-size:13px;font-weight:800;box-shadow:2px 2px 0 #b9cfe0;${on?'background:#1a3a5c;color:#fff;':'background:#fff;color:#1a3a5c;'}`;
   const controls=`
-    <div style="display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap;">
+    <div class="att-ctrl" style="display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap;">
       <span onclick="setAttView('month')" style="${tabStyle(attViewMode==='month')}">월별</span>
       <span onclick="setAttView('range')" style="${tabStyle(attViewMode==='range')}">기간 설정</span>
       ${attViewMode==='month'
@@ -9700,7 +9747,7 @@ function pageAttend(){
       ? `<span onclick="attMonth='${m}';renderPage('attend');" title="${title}" style="cursor:pointer;font-size:22px;color:#2e8b3d;user-select:none;padding:0 6px;">${sym}</span>`
       : `<span style="font-size:22px;color:#d6dde2;padding:0 6px;user-select:none;">${sym}</span>`;
     monthNav=`
-      <div style="display:flex;align-items:center;justify-content:space-between;margin:8px 0;flex-wrap:wrap;gap:8px;">
+      <div class="att-nav" style="display:flex;align-items:center;justify-content:space-between;margin:8px 0;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;align-items:center;gap:2px;">
           ${arrow(prevMonth,'◀','이전 달')}
           <span style="font-size:22px;font-weight:800;color:#2e8b3d;min-width:130px;text-align:center;">${attMonthLabel(curMonth)}</span>
@@ -9719,10 +9766,10 @@ function pageAttend(){
     ${summaryCards}
     ${controls}
     ${monthNav}
-    <div style="overflow-x:auto;margin-top:8px;">
+    <div class="att-scroll" style="overflow-x:auto;margin-top:8px;">
     <table class="lst att-table"><tr><th style="font-size:16px;">이름</th>${dateHeads||'<th>해당 기간 기록 없음</th>'}<th style="font-size:16px;">출석률</th></tr>
     ${rows||'<tr><td colspan=3>멤버현황에 등록된 멤버가 없습니다</td></tr>'}</table></div>
-    ${isExec?'<div style="font-size:12px;color:#8aa;margin-top:6px;">체험은 출석으로 인정, 결석·당일 결석(×(당일))·무단·부상·개인사정은 결석(0%)으로 계산되며, 휴식중은 출석률에서 제외됩니다. 풋살은 팀 활동이므로 꾸준한 출석이 가장 중요합니다. 최소 2회 출석 부탁드립니다.</div>':''}</div>`;
+    ${isExec?'<div style="font-size:12px;color:#8aa;margin-top:6px;">체험은 출석으로 인정, 결석·당일 결석(×(당일))·무단·부상·개인사정은 결석(0%)으로 계산되며, 휴식중은 출석률에서 제외됩니다. 한 명도 체크하지 않은 날(체크 전 ·)은 계산에 넣지 않아요. 풋살은 팀 활동이므로 꾸준한 출석이 가장 중요합니다. 최소 2회 출석 부탁드립니다.</div>':''}</div>`;
 }
 function setAttView(mode){ attViewMode=mode; renderPage('attend'); }
 function attDateKey(d){
