@@ -1886,6 +1886,15 @@
     .mvp-step{font-size:13px !important;}
     .mvp-pick-h{font-size:13px !important;}
   }
+
+  /* ===== 0828_59 휴대폰 달력: 시간 / 종류 / 장소를 한 줄씩, 종류 글자 안 쪼개지게 ===== */
+  @media(max-width:680px){
+    body .cal-ev{padding:2px 9px 2px 2px !important;word-break:keep-all !important;overflow-wrap:normal !important;white-space:normal;}
+    body .cal-ev .cal-time{display:table !important;margin-bottom:1px;}
+    body .cal-ev .cal-ev-x{position:absolute;top:1px;right:2px;font-size:8px !important;}
+    body .cal-ev .cal-place{display:inline-block;margin-top:1px;}
+    body .cal-ev br{display:none;}
+  }
 </style>
 </head>
 <body class="bg-grid">
