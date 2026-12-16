@@ -1599,6 +1599,44 @@
   .skb-ladder{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:6px;margin:12px 0 6px;}
   .skb-item{display:flex;flex-direction:column;align-items:center;gap:2px;padding:5px 2px;border:1px solid #d4e2ef;font-size:10px;color:#6a7b8a;opacity:.75;}
   .skb-item.on{opacity:1;border:2px solid #1a3a5c;background:#fff7d6;color:#1a3a5c;font-weight:800;}
+
+  /* ===== 📱 휴대폰 3차 (0828_43): 사진 정사각형 · 메뉴 옆 파란 띠 · 글자 크기 통일 ===== */
+  @media(max-width:680px){
+    /* 대문 사진: 소개글과 같은 높이(크기는 syncHeadImg가 맞춤) */
+    body .left{grid-template-columns:auto 1fr;}
+    body .left .mainimg-wrap{padding:6px 0 0 8px;align-self:start;}
+    body .left .mainimg{object-fit:cover;}
+    body .left .moodbox{margin-top:6px;}
+    /* 머리 칸도 메뉴 자리만큼 비워서, 메뉴는 늘 파란 띠 위에 */
+    body .left,body .center{margin-right:52px;width:auto;}
+    body .left .intro,body .left .moodbox{padding-right:8px;}
+    body .right{right:calc(2vw + 5px);top:28px;width:44px;}
+    body .right>.tab-btn{width:44px;}
+    body .right .more-wrap.open{right:calc(2vw + 54px);top:28px;}
+    body #moreWrap.open ~ #adminPanelBox:not([style*="none"]){right:calc(2vw + 54px);}
+    /* 글자 크기 통일: 제목 13 · 본문 12 · 작은 글 10 */
+    body .guest-h,body .mr-news-h,body .home-qna .mr-news-h{font-size:13px;}
+    body .guest-list .guest,body .guest-list .guest .gtxt{font-size:12px;}
+    body .guest-list .reply,body .guest-list .reply .rtxt{font-size:11px;}
+    body .guest .gtime,body .reply .rtime{font-size:9px;}
+    body .guest .edit,body .guest .del,body .reply .edit,body .reply .del,body .reply-toggle{font-size:10px;}
+    body .home-notice{font-size:12px;}
+    body .mvp-link,body .home-more-toggle{font-size:11px;}
+    body .feed-item{font-size:12px;padding:5px 7px;}
+    body .feed-title{font-size:12px;}
+    body .feed-count{font-size:10px;}
+    body .fd-h{font-size:13px;}
+    body .fd-body,body .fd-body *{font-size:12px !important;line-height:1.5 !important;}
+    body .tt-total{display:none;}
+    body .left .logo{font-size:20px;}
+    body .left .head{flex-wrap:nowrap;}
+    body .head-who{gap:4px;font-size:12px;min-width:0;}
+    body .fd-goto{font-size:12px;padding:7px 10px;margin-top:6px;}
+    body .home-qna-q{font-size:12px;}
+    body .mr-img-head{font-size:11px;}
+  }
+
+  body .skill-line.has-badge{justify-content:flex-start;}
 </style>
 </head>
 <body class="bg-grid">
@@ -1616,7 +1654,7 @@
     <!-- 왼쪽 -->
     <div class="left panel">
       <div class="head">
-        <div class="today">TODAY <b id="todayCnt">1</b> | TOTAL <span id="totalCnt">1</span></div>
+        <div class="today">TODAY <b id="todayCnt">1</b><span class="tt-total"> | TOTAL <span id="totalCnt">1</span></span></div>
         <div class="logo" onclick="go('home')" style="cursor:pointer;" title="홈으로">WAVE FC</div>
         <div class="head-who" id="headWho"></div>
       </div>
@@ -5540,6 +5578,18 @@ function isMember(){
   const u=DATA.users[me];
   return u && u.approved===true;
 }
+// (0828_43) 휴대폰 대문 사진 = 소개글 높이에 맞춘 정사각형
+function syncHeadImg(){
+  try{
+    const img=document.getElementById('mainImg'); if(!img) return;
+    if(window.innerWidth>680){ img.style.width=''; img.style.height=''; img.style.maxHeight=''; return; }
+    const mb=document.getElementById('moodBox'), it=document.getElementById('introText'); if(!mb||!it) return;
+    const h=Math.round(it.getBoundingClientRect().bottom-mb.getBoundingClientRect().top);
+    if(h>40){ img.style.width=h+'px'; img.style.height=h+'px'; img.style.maxHeight=h+'px'; }
+  }catch(e){}
+}
+window.addEventListener('resize',()=>setTimeout(syncHeadImg,50));
+window.addEventListener('load',()=>setTimeout(syncHeadImg,300));
 function renderLoginBox(){
   _renderLoginBox();
   try{
@@ -5674,6 +5724,7 @@ function renderAll(){
   const mb=document.getElementById('moodBox'); if(mb) mb.textContent=DATA.mood;
   const it=document.getElementById('introText');
   if(it && it.dataset.editing!=='1'){ it.innerHTML=(DATA.intro||DEFAULT.intro||'매주 화요일 저녁 8시<br>WAVE FC 입니다.<br>함께 뛰고, 함께 웃고…<br>다 같이 무브무브!'); it.onclick=function(){editIntro();}; }
+  try{ setTimeout(syncHeadImg,30); }catch(e){}
   // 관리자1이면 사이드바 문구 편집 가능 표시
   const editable=(adminLevel()===1);
   [mb,it].forEach(el=>{ if(el){ el.style.cursor=editable?'pointer':'default'; el.title=editable?'클릭하면 수정':''; if(editable) el.classList.add('editable-text'); else el.classList.remove('editable-text'); }});
