@@ -9227,11 +9227,13 @@ const ETYPES=[
   {k:'특별훈련',c:'#7c3aed'},
   {k:'대회',c:'#e11d48'},
   {k:'회식',c:'#d97706'},
-  {k:'기타',c:'#0f766e'}
+  {k:'기타',c:'#0f766e'},
+  {k:'우천취소',c:'#9aa6ae'}
 ];
 function etypeColor(t){const e=ETYPES.find(x=>x.k===t);return e?e.c:'#5a7585';}
 // 풋살장(장소)별 색상 우선, 없으면 일정종류 색
 function eventColor(e){
+  if(e && e.etype==='우천취소') return '#9aa6ae'; // 우천취소 = 회색
   const place=(e.place||'').replace(/\s/g,'');
   if(/BJ/i.test(place)) return '#16a34a';      // BJ = green
   if(/FC스퀘어|FC스퀘|스퀘어/i.test(place)) return '#db2777'; // 스퀘어 = pink
