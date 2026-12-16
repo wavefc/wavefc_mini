@@ -1573,7 +1573,8 @@
     body .quiz-result{font-size:11px;padding:4px 6px;}
   }
 
-  /* ===== 📱 휴대폰 메뉴: 소개글 오른쪽 흰 빈칸 안으로 (0828_40) ===== */
+  /* ===== 📱 휴대폰 D-day 넓게 · 실력 칸 좁게 (0828_41) ===== */
+  /* ===== 📱 휴대폰 메뉴: 소개글 오른쪽 흰 빈칸 안으로 (0828_41 포함) ===== */
   @media(max-width:680px){
     body .mini{padding:6px;}
     body .left .intro,body .left .moodbox{padding-right:54px;}
@@ -1582,6 +1583,12 @@
     body .right>.tab-btn{width:46px;border-radius:7px;box-shadow:1px 1px 0 rgba(0,0,0,.2);}
     body .right .more-wrap.open{right:calc(2vw + 60px);top:92px;}
     body #moreWrap.open ~ #adminPanelBox:not([style*="none"]){right:calc(2vw + 60px);}
+    body .home-row2{grid-template-columns:1fr auto;}
+    body .home-row2 .home-dday-t,body .home-row2 .home-dday-s{white-space:nowrap;}
+    body .home-row2 .skill-line{white-space:nowrap;padding:6px 8px;}
+    body .home-row2 .skill-line .sl-t{font-size:10px;}
+    body .home-row2 .skill-line .sl-v{font-size:13px;}
+    body .home-row2 .skill-line small{font-size:9px;}
   }
 </style>
 </head>
