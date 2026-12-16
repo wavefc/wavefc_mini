@@ -1352,6 +1352,7 @@
   .tab-more{background:var(--frame,#3aa0d8);border-color:var(--frame-dark,#2176a8);font-size:13px;}
   .tab-more:hover{background:var(--frame-dark,#2176a8);}
   .more-wrap{display:none;flex-direction:column;gap:5px;}
+  .tab-btn.tab-ext{text-decoration:none;display:block;background:#fff;color:var(--frame-dark,#1a3a5c);font-size:13px;}
   .more-wrap.open{display:flex;}
   .minicards{margin-top:6px;border:1px solid var(--tab-active);background:#fff;padding:6px;}
   .minicards .mc-title{font-size:11px;font-weight:600;text-align:center;color:var(--frame-dark);margin-bottom:5px;white-space:nowrap;letter-spacing:-0.5px;}
@@ -1493,25 +1494,22 @@
 
     <div class="right">
       <button class="tab-btn active" data-page="home" onclick="go('home',this)">홈</button>
-      <button class="tab-btn" data-page="notice" onclick="go('notice',this)">공지사항</button>
-      <button class="tab-btn" data-page="cal" onclick="go('cal',this)">일정/기록<span class="lock" id="lk2">🔒</span></button>
-      <button class="tab-btn" data-page="attend" onclick="go('attend',this)">출석현황<span class="lock" id="lk4">🔒</span></button>
-      <button class="tab-btn" data-page="quiz" onclick="go('quiz',this)">깜짝퀴즈</button>
+      <button class="tab-btn" data-page="notice" onclick="go('notice',this)">공지</button>
+      <button class="tab-btn" data-page="cal" onclick="go('cal',this)">일정<span class="lock" id="lk2">🔒</span></button>
+      <button class="tab-btn" data-page="attend" onclick="go('attend',this)">출석<span class="lock" id="lk4">🔒</span></button>
+      <button class="tab-btn" data-page="quiz" onclick="go('quiz',this)">퀴즈</button>
       <button class="tab-btn tab-more" id="moreBtn" onclick="toggleMore()">더보기 <span id="moreArrow">▾</span></button>
       <div class="more-wrap" id="moreWrap">
         <button class="tab-btn" data-page="diary" onclick="go('diary',this)" style="display:none;">훈련일지<span class="lock" id="lk1">🔒</span></button>
-        <button class="tab-btn" id="tabStat" data-page="rule" onclick="go('rule',this)">스탯/순위</button>
-        <button class="tab-btn" id="tabFutsalRule" data-page="futsalrule" onclick="go('futsalrule',this)" style="display:none;">풋살규칙</button>
         <button class="tab-btn" data-page="video" onclick="go('video',this)">참고영상</button>
+        <button class="tab-btn" id="tabFutsalRule" data-page="futsalrule" onclick="go('futsalrule',this)" style="display:none;">풋살규칙</button>
         <button class="tab-btn" data-page="member" onclick="go('member',this)">멤버현황<span class="lock" id="lk3">🔒</span></button>
         <button class="tab-btn" data-page="snap" onclick="go('snap',this)">파도스냅</button>
         <button class="tab-btn" data-page="qna" onclick="go('qna',this)">QnA<span class="lock" id="lk6">🔒</span></button>
+        <button class="tab-btn" id="tabStat" data-page="rule" onclick="go('rule',this)">스탯/순위</button>
         <button class="tab-btn" data-page="activity" onclick="go('activity',this)" style="display:none;">활동현황<span class="lock" id="lk5">🔒</span></button>
-      </div>
-      <div class="minicards">
-        <div class="mc-title">WAVE 더 구경하기</div>
-        <a class="c c1" href="https://www.instagram.com/wavefc.2023?utm_source=ig_web_button_share_sheet&igsh=ZDNlZDc0MzIxNw%3D%3D" target="_blank" rel="noopener" onclick="clickExtLink()">📷 인스타</a>
-        <a class="c c2" href="https://www.youtube.com/@WAVE_FC" target="_blank" rel="noopener" onclick="clickExtLink()">▶ 유튜브</a>
+        <a class="tab-btn tab-ext" href="https://www.instagram.com/wavefc.2023?utm_source=ig_web_button_share_sheet&igsh=ZDNlZDc0MzIxNw%3D%3D" target="_blank" rel="noopener" onclick="clickExtLink()">📷 인스타</a>
+        <a class="tab-btn tab-ext" href="https://www.youtube.com/@WAVE_FC" target="_blank" rel="noopener" onclick="clickExtLink()">▶ 유튜브</a>
       </div>
       <div class="minicards admin-box" id="adminPanelBox" style="display:none;">
         <a class="c c-admin" href="#" onclick="openAdminTools();return false;">🍋 관리자 전용</a>
