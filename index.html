@@ -9320,10 +9320,17 @@ function attMonthKey(d){
 function attMonthLabel(key){
   const p=key.split('-'); return p[0]+'년 '+p[1]+'월';
 }
+// (0828_48) 출석일 판정: 날짜가 아직 안 왔으면 '예정', 한 명도 체크 안 됐으면 '체크 전' → 둘 다 출석 계산에서 뺌
+function attTodayKey(){ const d=new Date(); return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate(); }
+function attIsFuture(s){ return !!s && attDateKey(s.date)>attTodayKey(); }
+function attSessCounts(s){
+  if(!s || attIsFuture(s)) return false;
+  const p=s.present; return !!p && typeof p==='object' && Object.keys(p).length>0;
+}
 // 특정 월(monthKey 'YYYY-M')의 출석 TOP6 계산 (보너스 지급용, 전역)
 // 반환: [{name, rate, oCnt, _rank}] (공동순위 적용, 상위 6명)
 function monthTop6(monthKey){
-  const sessions=(DATA.attendance||[]).filter(s=>attMonthKey(s.date)===monthKey);
+  const sessions=(DATA.attendance||[]).filter(s=>attMonthKey(s.date)===monthKey && attSessCounts(s));
   if(!sessions.length) return [];
   const roster=(DATA.roster||[]).filter(m=>memStatus(m)!=='honor')
     .slice().sort((a,b)=> String(a.name).localeCompare(String(b.name),'ko')); // 출석현황과 동일: 가나다순
@@ -9396,7 +9403,7 @@ function pageAttend(){
 
   const allSessions=sortAttendance(DATA.attendance);
   // (0828_47) 한 명도 체크 안 된 출석일은 '체크 전' — 결석·출석률·삐용삐용에서 뺌
-  const attChecked=s=>{ const p=s&&s.present; return !!p && typeof p==='object' && Object.keys(p).length>0; };
+  const attChecked=attSessCounts;
   if(allSessions.length===0 && !isExec){
     return `<div class="page-h" style="font-size:24px;">✅ 출석 현황</div><div style="padding:20px;color:#8aa;">아직 등록된 출석 기록이 없어요.</div>`;
   }
@@ -9493,7 +9500,7 @@ function pageAttend(){
     const placeLine = s.place ? `<div style="font-size:9px;color:#8aa;">📍${esc(s.place)}</div>` : '';
     const delLink = isExec ? `<div class="del" style="color:#c0392b;cursor:pointer;font-size:10px;margin-top:1px;" onclick="delAttendSession(${idxMap[si]})">삭제</div>` : '';
     const editLink = isExec ? `<span class="del" style="color:#2176a8;cursor:pointer;font-size:10px;" onclick="editAttendSession(${idxMap[si]})"> 수정</span>` : '';
-    const unchk = attChecked(s) ? '' : `<div class="att-unchk-tag">체크 전</div>`;
+    const unchk = attIsFuture(s) ? `<div class="att-unchk-tag">예정</div>` : (attChecked(s) ? '' : `<div class="att-unchk-tag">체크 전</div>`);
     return `<th style="font-size:14px;vertical-align:top;"><div>${esc(attDateLabel(s.date))}</div>${typeLine}${placeLine}${unchk}${delLink}${editLink}</th>`;
   }).join('');
 
@@ -9769,7 +9776,7 @@ function pageAttend(){
     <div class="att-scroll" style="overflow-x:auto;margin-top:8px;">
     <table class="lst att-table"><tr><th style="font-size:16px;">이름</th>${dateHeads||'<th>해당 기간 기록 없음</th>'}<th style="font-size:16px;">출석률</th></tr>
     ${rows||'<tr><td colspan=3>멤버현황에 등록된 멤버가 없습니다</td></tr>'}</table></div>
-    ${isExec?'<div style="font-size:12px;color:#8aa;margin-top:6px;">체험은 출석으로 인정, 결석·당일 결석(×(당일))·무단·부상·개인사정은 결석(0%)으로 계산되며, 휴식중은 출석률에서 제외됩니다. 한 명도 체크하지 않은 날(체크 전 ·)은 계산에 넣지 않아요. 풋살은 팀 활동이므로 꾸준한 출석이 가장 중요합니다. 최소 2회 출석 부탁드립니다.</div>':''}</div>`;
+    ${isExec?'<div style="font-size:12px;color:#8aa;margin-top:6px;">체험은 출석으로 인정, 결석·당일 결석(×(당일))·무단·부상·개인사정은 결석(0%)으로 계산되며, 휴식중은 출석률에서 제외됩니다. 날짜가 아직 안 된 날(예정 ·)과 한 명도 체크하지 않은 날(체크 전 ·)은 X도 없고 출석 계산에도 넣지 않아요. 풋살은 팀 활동이므로 꾸준한 출석이 가장 중요합니다. 최소 2회 출석 부탁드립니다.</div>':''}</div>`;
 }
 function setAttView(mode){ attViewMode=mode; renderPage('attend'); }
 function attDateKey(d){
