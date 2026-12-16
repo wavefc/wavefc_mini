@@ -1504,6 +1504,74 @@
     .quiz-opt.ox-btn{width:60px;height:42px;font-size:24px;}
     .quiz-opt{padding:6px 8px;font-size:12px;}
   }
+
+  /* ===== 📱 휴대폰 화면 2차 (0828_39) ===== */
+  .head-who{display:none;}
+  body .home-row2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 10px;}
+  body .home-row2>*{margin:0 !important;}
+  body .home-row2>:only-child{grid-column:1/-1;}
+  body .home-row2 .skill-line{display:flex;flex-direction:column;justify-content:center;gap:1px;}
+  body .home-guest{margin:0 0 10px;}
+  @media(max-width:680px){
+    body .urlbar{display:none;}
+    body .mini{padding:6px 50px 6px 6px;}
+    /* 머리줄: WAVE FC · TODAY · 이름 한 줄 */
+    body .left .head{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px;padding:6px 8px 4px;}
+    body .left .logo{order:1;font-size:21px;margin:0;}
+    body .left .today{order:2;font-size:9px;}
+    body .head-who{order:3;display:flex;align-items:center;gap:5px;margin-left:auto;font-size:12px;color:var(--frame-dark);white-space:nowrap;}
+    body .hw-out{font-size:10px;color:#7a92a2;text-decoration:underline;cursor:pointer;}
+    body .hw-btn{font-size:11px;padding:3px 7px;background:var(--frame);color:#fff;border:none;margin-left:3px;cursor:pointer;}
+    body .left .loginbox{display:none;}
+    /* 대문: 작은 사진 + 한마디·소개 작은 글씨 */
+    body .left{grid-template-columns:58px 1fr;column-gap:8px;padding-bottom:6px;}
+    body .left .mainimg-wrap{padding:4px 0 0 8px;grid-row:2 / span 2;}
+    body .left .mainimg{width:54px;height:54px;max-height:54px;}
+    body .left .moodbox{margin:4px 8px 0 0;padding:0;border:none;text-align:left;font-size:11px;font-weight:700;color:var(--frame-dark);}
+    body .left .intro{padding:1px 8px 0 0;font-size:11px;line-height:1.45;}
+    /* 메뉴: 오른쪽 책갈피, 내려도 따라옴 */
+    body .right{position:fixed;right:0;top:64px;width:44px;flex-direction:column;flex-wrap:nowrap;gap:3px;z-index:60;}
+    body .right>.tab-btn{width:44px;min-width:0;flex:none;padding:9px 0;font-size:12px;letter-spacing:-1px;border-radius:7px 0 0 7px;box-shadow:-1px 1px 0 rgba(0,0,0,.15);}
+    body .right>.tab-btn .lock{display:none;}
+    body #moreArrow{display:none;}
+    body .right .more-wrap{display:none;}
+    body .right .more-wrap.open{display:flex;position:fixed;right:48px;top:64px;width:132px;flex-direction:column;flex-wrap:nowrap;gap:4px;background:#fff;border:2px solid var(--frame-dark,#1a3a5c);box-shadow:3px 3px 0 rgba(0,0,0,.2);padding:6px;z-index:61;}
+    body .right .more-wrap.open .tab-btn{width:100%;padding:8px 4px;font-size:12px;}
+    body .right .admin-box{display:none !important;}
+    body #moreWrap.open ~ #adminPanelBox:not([style*="none"]){display:block !important;position:fixed;right:48px;bottom:70px;width:132px;z-index:61;}
+    /* 본문 */
+    body .center{padding:8px;}
+    body .home-row2{gap:6px;margin-bottom:8px;}
+    body .home-dday{padding:7px 8px;}
+    body .home-dday-t{font-size:13px;}
+    body .home-dday-s{font-size:11px;}
+    body .skill-line{padding:7px 8px;font-size:11px;}
+    body .skill-line .sl-v{font-size:13px;}
+    body .skill-line small{font-size:10px;}
+    body .home-notice{padding:6px 8px;font-size:12px;}
+    body .guest-h{font-size:13px;margin:4px 0 4px;}
+    /* 일촌평 촘촘하게: 이모지 한 줄(옆으로 밀기) */
+    body .cmt-form{margin-top:4px;padding:5px;}
+    body .cmt-form .faces{flex-wrap:nowrap;overflow-x:auto;gap:2px;margin-bottom:4px;}
+    body .cmt-form .faces span,body .cmt-form .faces .face-add{font-size:17px;padding:1px 3px;flex:none;}
+    body .cmt-form .faces img{width:20px;height:20px;}
+    body .guest-list .guest{padding:5px 8px;font-size:12px;gap:6px;}
+    body .guest-list .guest .gface{font-size:17px;}
+    body .guest-list .guest .gface img{width:20px;height:20px;}
+    body .guest-list .reply{font-size:11px;padding:3px 6px;}
+    body .reply-toggle{margin:2px 0 4px 26px;}
+    body .home-guest .vpager{flex-wrap:wrap;gap:3px;justify-content:center;}
+    body .home-guest .vpage{min-width:22px;padding:2px 4px;font-size:11px;}
+    /* 퀴즈 더 작게 */
+    body .quiz-box{padding:6px 8px;margin-top:4px;}
+    body .quiz-h{font-size:12px;margin-bottom:2px;}
+    body .quiz-q{font-size:12px;font-weight:600;margin:2px 0 4px;line-height:1.4;}
+    body .quiz-one{padding:5px 0;}
+    body .quiz-opts.ox{gap:8px;}
+    body .quiz-opt.ox-btn{width:46px;height:30px;font-size:17px;}
+    body .quiz-opt{padding:5px 7px;font-size:11px;}
+    body .quiz-result{font-size:11px;padding:4px 6px;}
+  }
 </style>
 </head>
 <body class="bg-grid">
@@ -1523,6 +1591,7 @@
       <div class="head">
         <div class="today">TODAY <b id="todayCnt">1</b> | TOTAL <span id="totalCnt">1</span></div>
         <div class="logo" onclick="go('home')" style="cursor:pointer;" title="홈으로">WAVE FC</div>
+        <div class="head-who" id="headWho"></div>
       </div>
       <div class="mainimg-wrap">
         <img class="mainimg" id="mainImg" alt="대표 이미지" src="">
@@ -2818,7 +2887,7 @@ function skillHomeLine(){
     if(!isMember()) return '';
     const my=mvpMyAttName(); if(!my) return '';
     const L=skillLevelOf(my);
-    return `<div class="skill-line" onclick="skillOpenMine()">⚽ 내 실력 레벨: ${skillLabelHtml(L)} <small>(훈련 기록 ${Math.min(L.count,SKILL_RECENT)}/${SKILL_RECENT}) ›</small></div>`;
+    return `<div class="skill-line" onclick="skillOpenMine()"><span class="sl-t">⚽ 내 실력 레벨</span> <span class="sl-v">${skillLabelHtml(L)}</span> <small>(훈련 기록 ${Math.min(L.count,SKILL_RECENT)}/${SKILL_RECENT}) ›</small></div>`;
   }catch(e){ return ''; }
 }
 function skillOpenMine(){
@@ -3000,20 +3069,19 @@ function toggleHomeMore(){
 function pageHome(){
   const todo=homeHasTodo();
   const loginHint=!me?`<div class="home-empty">🔑 로그인하면 내 투표·피드백·레벨이 여기에 나와요</div>`:'';
-  const empty=(me&&!todo)?`<div class="home-empty">오늘은 할 일을 다 했어요 🌊</div>`:'';
   return `
     <div class="home-today">
-      ${homeDdayHtml()}
+      <div class="home-row2">${homeDdayHtml()}${skillHomeLine()}</div>
       ${skillHomeCard()}
       ${mvpHomeCard()}
-      ${empty}${loginHint}
-      ${skillHomeLine()}
-      ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 10px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
+      ${loginHint}
+      ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
       ${homeNoticeLine()}
+      <div class="home-guest">${pageHomeClassic(true,'guest')}</div>
       ${quizCard()}
-      <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 · 일촌평 접기':'▼ 미니룸 · 새 소식 · 일촌평 펼치기'}</div>
+      <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 접기':'▼ 미니룸 · 새 소식 펼치기'}</div>
     </div>
-    ${_homeMoreOpen?pageHomeClassic(true):''}`;
+    ${_homeMoreOpen?pageHomeClassic(true,'room'):''}`;
 }
 (function(){
   const st=document.createElement('style');
@@ -5428,6 +5496,16 @@ function isMember(){
   return u && u.approved===true;
 }
 function renderLoginBox(){
+  _renderLoginBox();
+  try{
+    const hw=document.getElementById('headWho'); if(!hw) return;
+    const gear=`<span class="gearbtn" onclick="toggleAdmin()" title="관리">⚙</span>`;
+    if(isMember()){ const r=rankOf(me); hw.innerHTML=`<b>${rankImg(r,14)} ${esc(DATA.users[me].name)}</b> <span class="hw-out" onclick="logout()">로그아웃</span> ${gear}`; }
+    else if(me&&DATA.users[me]&&!DATA.users[me].approved){ hw.innerHTML=`<span style="color:#d9853b;">${esc(DATA.users[me].name)} 승인 대기</span> <span class="hw-out" onclick="logout()">취소</span>`; }
+    else hw.innerHTML=`<button class="hw-btn" onclick="openModal('login')">로그인</button><button class="hw-btn" onclick="openModal('signup')">가입</button> ${gear}`;
+  }catch(e){}
+}
+function _renderLoginBox(){
   const box=document.getElementById('loginInner');
   const who=document.getElementById('whoAmI');
   if(isMember()){
@@ -5934,7 +6012,7 @@ function applyNoticeDefaultOpen(){
   feedSel=0;
 }
 // 예전 홈(미니룸·새 소식·일촌평). 새 홈 아래 '펼치기'에서만 보임
-function pageHomeClassic(noQuiz){
+function pageHomeClassic(noQuiz,part){
   const feed=buildFeed();
   const top=feed.slice(0,5);
   // 우측 미리보기 리스트
@@ -6079,7 +6157,7 @@ function pageHomeClassic(noQuiz){
       </div>
     </div>` : '';
 
-  return `
+  const _room=`
     <div class="minisection">
       <div class="mr-left">
         <div class="mr-img-head">⚽ WAVE FC Mini-Room</div>
@@ -6097,11 +6175,15 @@ function pageHomeClassic(noQuiz){
         ${detail}
         ${qnaHomeHtml}
       </div>
-    </div>
+    </div>`;
+  const _guest=`
     <div class="guest-h">📝 일촌평 (${(DATA.comments||[]).length + (DATA.replies||[]).length})</div>
     ${form}
     <div class="guest-list" style="margin-top:8px;">${list}</div>
     ${cmtPager}`;
+  if(part==='room') return _room;
+  if(part==='guest') return _guest;
+  return _room+_guest;
 }
 function goCmtPage(p){ cmtPage=p; cmtPageLocked=true; renderPage('home'); bindCommentForm();
   const gl=document.querySelector('.guest-h'); if(gl) gl.scrollIntoView({behavior:'smooth',block:'start'});
