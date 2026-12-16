@@ -2985,12 +2985,14 @@ function skillOpenMine(){
       <div style="text-align:center;font-size:20px;color:#1a3a5c;margin:2px 0 6px;">${skillLabelHtml(L)}</div>
       <div class="mvp-note" style="text-align:center;margin-top:0;">${esc(SKILL_DESC[skillGroup(L.step)]||'훈련 기록이 쌓이면 레벨이 정해져요.')}</div>
       <div class="skb-ladder">${ladder}</div>
-      <div class="mvp-note">· 훈련이 끝나면 임원진이 그날 플레이를 보고 레벨을 기록해요.<br>· 최근 ${SKILL_RECENT}번 기록의 평균이 내 레벨이 돼요. 그날 컨디션 하나로 크게 바뀌지 않아요.<br>· 훈련 기록이 ${SKILL_RECENT}번 쌓이면 ✔ 인증 표시가 붙어요.<br>· 무리한 돌파보다 함께 기회를 만들고 공수 모두에 힘을 보태는 플레이를 더 높게 봐요.</div>
+      <div class="mvp-note">· 훈련이 끝나면 회장님이 그날 플레이를 보고 레벨을 기록해요.<br>· 최근 ${SKILL_RECENT}번 기록의 평균이 내 레벨이 돼요. 그날 컨디션 하나로 크게 바뀌지 않아요.<br>· 훈련 기록이 ${SKILL_RECENT}번 쌓이면 ✔ 인증 표시가 붙어요.<br>· 무리한 돌파보다 함께 기회를 만들고 공수 모두에 힘을 보태는 플레이를 더 높게 봐요.</div>
     </div></div>`;
   document.body.appendChild(ov);
 }
 // ---------- 임원: 레벨 기록 ----------
-function skillCanRate(){ return isMember() && (rankOf(me)==='exec' || adminLevel()===1); }
+// (0828_44) 플랩 매니저처럼 한 사람(회장)만 기록
+const SKILL_RATER='박지예';
+function skillCanRate(){ try{ return isMember() && (me===SKILL_RATER || (DATA.users[me]&&DATA.users[me].name===SKILL_RATER)); }catch(e){ return false; } }
 function skillRaterKey(){ return actMsgKey(me||''); }
 function skillRateSessions(){
   if(!skillCanRate()) return [];
@@ -3007,14 +3009,14 @@ function skillHomeCard(){
     const todo=skillRateSessions().filter(s=>!skillMyRated(mvpSessKey(s)));
     if(!todo.length) return '';
     const sk=mvpSessKey(todo[todo.length-1]);
-    return `<div class="mvp-home" style="background:#eef6fd;"><div class="mvp-home-t">📋 ${mvpSessLabel(sk)} 훈련 레벨 기록 <small style="font-weight:400;">(임원)</small></div>
+    return `<div class="mvp-home" style="background:#eef6fd;"><div class="mvp-home-t">📋 ${mvpSessLabel(sk)} 훈련 레벨 기록 <small style="font-weight:400;">(회장)</small></div>
       <div class="mvp-home-s">오늘 뛴 회원들의 레벨을 찍어 주세요. 바뀐 사람만 고치면 돼요.${todo.length>1?' (밀린 훈련 '+todo.length+'개)':''}</div>
       <button class="mvp-btn" onclick="skillOpenRate('${sk}')">▶ 기록하기</button></div>`;
   }catch(e){ return ''; }
 }
 let _skillDraft=null;
 function skillOpenRate(sk){
-  if(!skillCanRate()) return alert('임원만 기록할 수 있어요.');
+  if(!skillCanRate()) return alert('실력 레벨은 회장님만 기록할 수 있어요.');
   const s=mvpSessionByKey(sk); if(!s) return;
   const my=mvpMyAttName();
   const names=mvpPresent(s).filter(n=>n!==my).sort((a,b)=>a.localeCompare(b,'ko'));
@@ -3066,13 +3068,13 @@ function adminToolsSkillHtml(){
   const rows=skillAllNames().map(n=>({n, L:skillLevelOf(n), seed:skillSeedOf(n)})).sort((a,b)=>(b.L.avg||0)-(a.L.avg||0)||a.n.localeCompare(b.n,'ko'));
   let h=`<div style="font-size:13px;color:#3a5566;">
     <div class="mvp-ah">⚽ 실력 레벨 현황</div>
-    <div class="mvp-note" style="margin-top:0;">시작 레벨(지금 OVR 기준) + 임원 훈련 기록 중 최근 ${SKILL_RECENT}개 평균 · ✔ = 훈련 기록 ${SKILL_RECENT}회 이상 · 회원은 자기 레벨만 봐요.</div>`;
+    <div class="mvp-note" style="margin-top:0;">시작 레벨(지금 OVR 기준) + 회장 훈련 기록 중 최근 ${SKILL_RECENT}개 평균 · ✔ = 훈련 기록 ${SKILL_RECENT}회 이상 · 회원은 자기 레벨만 봐요.</div>`;
   h+=rows.map(r=>`<div class="mvp-row"><span><b>${esc(r.n)}</b> <small>시작 ${esc(r.seed?skillName(r.seed):'없음')} · 기록 ${r.L.count}개${r.L.avg?' · 평균 '+r.L.avg.toFixed(1):''}</small></span><span style="display:inline-flex;align-items:center;gap:4px;">${skillBadge(r.L.step,20)}${skillLabelHtml(r.L)}</span></div>`).join('');
   h+=`<div class="mvp-ah" style="margin-top:16px;">📋 훈련별 기록</div>`;
   const all=DATA.skill_lv||{};
   const sks=Object.keys(all).sort((a,b)=>skillSkNum(b)-skillSkNum(a)).slice(0,10);
   h+= sks.length?sks.map(sk=>`<div class="mvp-detail"><b>${sk.replace(/-/g,'.')}</b> — ${Object.keys(all[sk]||{}).map(rk=>{ const u=(DATA.users||{})[rk]; return esc(u&&u.name||rk); }).join(', ')} 기록함</div>`).join('')
-    :'<div class="mvp-note">아직 임원 기록이 없어요. 훈련이 끝나면 임원 홈 화면에 "📋 레벨 기록" 카드가 떠요.</div>';
+    :'<div class="mvp-note">아직 기록이 없어요. 훈련이 끝나면 회장님 홈 화면에 "📋 레벨 기록" 카드가 떠요.</div>';
   h+=`</div>`;
   return h;
 }
