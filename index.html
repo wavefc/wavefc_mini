@@ -1458,6 +1458,52 @@
     .stat-ctrl button{width:16px;height:16px;font-size:11px;}
     .mc-fliphint{font-size:11px;}
   }
+
+  /* ===== 📱 휴대폰 한눈에 보기 (0828_38) — 컴퓨터 화면은 그대로 ===== */
+  @media(max-width:680px){
+    .titlebar{display:none;}
+    .urlbar{padding:4px 8px;}
+    .urlbar>span:first-child,.urlbar .addr{display:none;}
+    .urlbar .who{margin-left:auto;font-size:12px;}
+    .mini{padding:6px;gap:6px;}
+    /* 대문: 사진은 작게 왼쪽, 한마디·소개는 오른쪽 */
+    .left{display:grid;grid-template-columns:92px 1fr;column-gap:10px;align-items:start;padding-bottom:6px;}
+    .left .head{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;padding:6px 10px 4px;}
+    .left .logo{font-size:24px;margin:0;}
+    .left .today{order:2;}
+    .left .mainimg-wrap{grid-column:1;grid-row:2 / span 2;padding:6px 0 0 8px;}
+    .left .mainimg{width:84px;height:84px;max-height:84px;object-fit:cover;}
+    .left .img-cap{display:none;}
+    .left .moodbox{grid-column:2;margin:6px 8px 0 0;padding:4px 6px;font-size:12px;}
+    .left .intro{grid-column:2;padding:4px 8px 0 0;font-size:12px;line-height:1.5;border-top:none;}
+    .left .loginbox{grid-column:1/-1;margin:6px 8px 0;font-size:13px;}
+    .loginbox .t{display:none;}
+    .loginbox .b{padding:6px 8px;font-size:13px;}
+    .loginbox .me{font-size:14px;}
+    /* 메뉴: 한 줄에 6개 */
+    .right{gap:4px;}
+    .tab-btn{min-width:0;padding:8px 1px;font-size:13px;letter-spacing:-1px;}
+    .tab-more{flex-basis:auto;}
+    /* 본문 */
+    .center{padding:10px;min-height:0;}
+    .home-dday{padding:8px 10px;margin-bottom:8px;}
+    .home-dday-t{font-size:14px;}
+    .mvp-home{padding:8px 10px;margin-bottom:8px;}
+    .mvp-home-t{font-size:13px;}
+    .mvp-home-s{font-size:11px;margin:2px 0 4px;}
+    .mvp-btn{padding:5px 12px;font-size:12px;}
+    .home-empty{padding:6px;margin-bottom:8px;font-size:12px;}
+    .skill-line{padding:6px 10px;margin-bottom:6px;font-size:12px;}
+    .home-notice{padding:6px 10px;margin-bottom:8px;font-size:12px;}
+    /* 퀴즈: 버튼 작게 */
+    .quiz-box{padding:8px 10px;}
+    .quiz-h{font-size:13px;}
+    .quiz-q{font-size:13px;margin:2px 0 6px;}
+    .quiz-one{padding:6px 0;}
+    .quiz-opts.ox{gap:10px;}
+    .quiz-opt.ox-btn{width:60px;height:42px;font-size:24px;}
+    .quiz-opt{padding:6px 8px;font-size:12px;}
+  }
 </style>
 </head>
 <body class="bg-grid">
