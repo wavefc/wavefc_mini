@@ -1906,6 +1906,54 @@
     body .cal-holi .m-br{display:inline;}
     body .cal-ev .cal-place{display:table !important;}
   }
+
+  /* ===== 0828_61 전체 시안성 점검 ===== */
+  html,body{-webkit-text-size-adjust:100%;text-size-adjust:100%;}
+  .mk-s{display:none;}
+  @media(max-width:680px){
+    .mk-l{display:none;} .mk-s{display:inline;}
+    body .att-yr{display:none;}
+    body .att-table th,body .att-table td{padding:3px 3px !important;}
+    body .att-table tr > :first-child{font-size:10.5px !important;}
+    body .att-table td > span{font-size:11px !important;}
+    body .att-table th > div{font-size:9px !important;line-height:1.25;}
+    body .att-table th > div:first-child{font-size:10px !important;}
+    body .att-table .att-emoji{font-size:10px !important;margin-left:0 !important;}
+    body .att-card-v{font-size:16px !important;}
+    /* 공부: 숏츠 2개씩, 검색 칸이 메뉴 쪽으로 안 튀어나가게 */
+    body .shorts-list{display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr)) !important;gap:6px !important;}
+    body .shorts-list .video-card{min-width:0;}
+    body .video-list{grid-template-columns:1fr !important;gap:8px !important;}
+    body .vsearch-row{gap:4px;max-width:100%;}
+    body .vsearch-row input{min-width:0;width:100%;font-size:11px !important;padding:5px 24px 5px 7px !important;}
+    body .vsearch-btn{flex:0 0 auto;font-size:11px !important;padding:5px 9px !important;}
+    body .vcat-row{gap:3px !important;flex-wrap:wrap;}
+    body .vcat-btn{font-size:10.5px !important;padding:3px 9px !important;}
+    body .video-meta{padding:5px 6px !important;}
+    body .video-cat-badge{font-size:9px !important;padding:0 5px !important;}
+    body .video-move{font-size:10px !important;padding:1px 2px !important;max-width:100%;}
+    body .video-link{white-space:nowrap;}
+    body .vpager button,body .vpager span{font-size:11px !important;padding:2px 8px !important;}
+    /* 멤버 카드 뒷면(스탯): 잘리지 않게 */
+    body .member-card .stat-row{font-size:8.5px !important;gap:2px !important;margin:0 !important;justify-content:center;}
+    body .member-card .stat-name{flex:0 0 28px !important;font-size:8.5px !important;letter-spacing:-.4px;}
+    body .member-card .stat-bar{display:flex;gap:1px !important;}
+    body .member-card .stat-pip{width:6px !important;height:6px !important;border-radius:1px;}
+    body .member-card .stat-ctrl button{font-size:8px !important;padding:0 2px !important;}
+    body .member-card .mc-back{padding:4px 2px !important;overflow:hidden;min-height:0 !important;height:auto !important;}
+    body .member-card .mc-inner{min-height:0 !important;height:auto !important;}
+    body .member-grid{align-items:start;}
+    body .member-card .mc-back > *:first-child{font-size:10px !important;}
+    /* 홈 퀴즈 보기 */
+    body .quiz-opt{font-size:12px !important;padding:6px 8px !important;}
+    body .mvp-home-t{font-size:12.5px !important;}
+    body .page-h{font-size:14px !important;}
+    /* 스탯(내 능력치) 페이지 */
+    body .srank-box,body .srank-box *{font-size:11px;}
+    body .srank-h{font-size:12.5px !important;}
+    body .sr-glabel{font-size:12px !important;}
+    body .srv-row{font-size:10.5px !important;}
+  }
 </style>
 </head>
 <body class="bg-grid">
@@ -6003,7 +6051,7 @@ function updateLocks(){
   const lk5=document.getElementById('lk5'); if(lk5) lk5.style.display=isApproved()?'none':'inline';
   const lk4=document.getElementById('lk4'); if(lk4) lk4.style.display=canViewAttend()?'none':'inline';
   // ⏸ 스탯/순위: 완성 전까지 관리자(대표)에게만 노출
-  const tabStat=document.getElementById('tabStat'); if(tabStat) tabStat.style.display=(adminLevel()===1)?'':'none';
+  const tabStat=document.getElementById('tabStat'); if(tabStat) tabStat.style.display=(adminLevel()===1||isApproved())?'':'none'; // 0828_61: 모든 회원
   const tabFR=document.getElementById('tabFutsalRule'); if(tabFR) tabFR.style.display=(adminLevel()===1)?'':'none';
 }
 
@@ -8048,12 +8096,12 @@ function statSlideEnd(key,val){ saveStat2(key,val); }
 // 숫자 직접 입력
 function statSetNum(key,val){ saveStat2(key,val); }
 function pageRule(){
-  // ⏸ 스탯/순위 완성 전까지 관리자(대표)만 접근
-  if(adminLevel()!==1){
+  // (0828_61) 승인된 회원이면 누구나 — 자기 능력치·성장 과제만 보임
+  if(adminLevel()!==1 && !isApproved()){
     return `<div class="page-h">📊 스탯 / 순위</div>
       <div style="padding:40px 20px;text-align:center;color:#7b9cc4;line-height:1.8;">
-        🛠️ <b>준비 중이에요</b><br>
-        <span style="font-size:13px;color:#8aa;">더 멋지게 만들고 있어요. 곧 공개할게요!</span>
+        🔒 <b>회원 전용이에요</b><br>
+        <span style="font-size:13px;color:#8aa;">로그인(회원 승인) 후 내 능력치와 성장 과제를 볼 수 있어요.</span>
       </div>`;
   }
   // 스탯/순위 페이지 = 스탯 대시보드만 (풋살력테스트·규칙은 별도 게시판으로 이동)
@@ -9600,6 +9648,7 @@ function monthTop6(monthKey){
   return top6;
 }
 function pageAttend(){
+  const mk=(l,sh)=>`<span class="mk-l">${l}</span><span class="mk-s">${sh}</span>`; // 0828_61 휴대폰 짧은 말
   // 출석 입력·수정 권한: 지정된 임원 4명 또는 관리자1 모드만 (그 외는 보기 전용)
   const isExec=canManageSchedule();
   // 출석현황 이름 마스킹: 임원·멤버·관리자1은 전체, 새내기는 가운데만
@@ -9703,29 +9752,29 @@ function pageAttend(){
   // 날짜 표시: 'YYYY-M-D' → 'YY.M.D' (연도 짧게)
   function attDateLabel(d){
     const p=String(d).split(/[\/\.\-]/).map(x=>parseInt(x,10)).filter(x=>!isNaN(x));
-    if(p.length>=3) return String(p[0]).slice(2)+'.'+p[1]+'.'+p[2];
+    if(p.length>=3) return '<span class="att-yr">'+String(p[0]).slice(2)+'.</span>'+p[1]+'.'+p[2];
     if(p.length===2) return p[0]+'/'+p[1];
-    return String(d);
+    return esc(String(d));
   }
   const dateHeads=sessions.map((s,si)=>{
     const et=s.etype||'';
     const col=et?etypeColor(et):'';
-    const typeLine = et ? `<div style="font-size:10px;font-weight:700;color:${col};margin-top:1px;">${esc(et)}</div>` : '';
+    const typeLine = et ? `<div style="font-size:10px;font-weight:700;color:${col};margin-top:1px;">${et==='정기훈련'?mk('정기훈련','정기'):esc(et)}</div>` : '';
     const placeLine = s.place ? `<div style="font-size:9px;color:#8aa;">📍${esc(s.place)}</div>` : '';
     const delLink = isExec ? `<div class="del" style="color:#c0392b;cursor:pointer;font-size:10px;margin-top:1px;" onclick="delAttendSession(${idxMap[si]})">삭제</div>` : '';
     const editLink = isExec ? `<span class="del" style="color:#2176a8;cursor:pointer;font-size:10px;" onclick="editAttendSession(${idxMap[si]})"> 수정</span>` : '';
     const unchk = attIsFuture(s) ? `<div class="att-unchk-tag">예정</div>` : (attChecked(s) ? '' : `<div class="att-unchk-tag">체크 전</div>`);
-    return `<th style="font-size:14px;vertical-align:top;"><div>${esc(attDateLabel(s.date))}</div>${typeLine}${placeLine}${unchk}${delLink}${editLink}</th>`;
+    return `<th style="font-size:14px;vertical-align:top;"><div>${attDateLabel(s.date)}</div>${typeLine}${placeLine}${unchk}${delLink}${editLink}</th>`;
   }).join('');
 
   function markHtml(state){
     if(state==='O') return '<span style="color:#2e8b3d;font-weight:600;font-size:20px;">○</span>';
     if(state==='E') return '<span style="color:#7b3fb5;font-weight:700;font-size:13px;">체험</span>';
     if(state==='A') return '<span style="color:#d40000;font-weight:700;font-size:13px;">무단</span>';
-    if(state==='R') return '<span style="color:#9aa6ae;font-size:13px;">휴식중</span>';
+    if(state==='R') return '<span style="color:#9aa6ae;font-size:13px;">'+mk('휴식중','휴식')+'</span>';
     if(state==='I') return '<span style="color:#e67e22;font-weight:700;font-size:13px;">부상</span>';
-    if(state==='P') return '<span style="color:#2980b9;font-weight:700;font-size:13px;">개인사정</span>';
-    if(state==='D') return '<span style="color:#c0392b;font-weight:600;white-space:nowrap;"><span style="font-size:20px;">×</span><span style="font-size:11px;">(당일)</span></span>';
+    if(state==='P') return '<span style="color:#2980b9;font-weight:700;font-size:13px;">'+mk('개인사정','사정')+'</span>';
+    if(state==='D') return '<span style="color:#c0392b;font-weight:600;white-space:nowrap;"><span style="font-size:20px;">×</span><span style="font-size:11px;">'+mk('(당일)','당')+'</span></span>';
     return '<span style="color:#c0392b;font-weight:600;font-size:20px;">×</span>';
   }
   const rows=members.map(m=>{
