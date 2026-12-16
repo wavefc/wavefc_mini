@@ -1868,7 +1868,7 @@ function toggleRoomTip(i){
   const opening=(roomTipOpen!==i);
   roomTipOpen=opening?i:null;
   // 말풍선을 새로 열 때만, 하루 5회(=0.5점)까지 점수
-  if(opening && me && isMember() && countActToday(me,'roomtip')<5){ logActivity('roomtip'); }
+  // (0828_37) 말풍선 클릭 점수 없앰 — 이미 받은 점수는 그대로
   renderPage('home');
 }
 function editRoomTip(i){
@@ -1903,6 +1903,23 @@ const ACT_POINTS={
   snap:3       // 파도스냅 사진/영상 게시글 작성(1게시물 3점, 하루 1번=하루 3점 한도)
 };
 function actPoints(type){ return ACT_POINTS[type]!==undefined?ACT_POINTS[type]:1; }
+// ===== 출석·성장 과제 점수 (0828_37) =====
+// 출석부에서 '출석(true)'인 훈련 1번 = 10점 (2026-12-01 훈련부터), 성장 과제 완료 1개 = 10점
+const ATT_POINTS=10, TASK_POINTS=10, ATT_POINTS_FROM=20261201;
+function scoreExtra(user){
+  try{
+    const u=(DATA.users||{})[user]; const nm=(u&&u.name)||user;
+    const att=(MVP_NAME_ALIAS&&MVP_NAME_ALIAS[nm])||nm;
+    let n=0;
+    (DATA.attendance||[]).forEach(s=>{
+      const t=mvpYmd(s&&s.date); if(!t) return;
+      if(t.y*10000+t.m*100+t.d<ATT_POINTS_FROM) return;
+      if(s.present&&s.present[att]===true) n++;
+    });
+    const h=(DATA.member_task_history&&DATA.member_task_history[statKey(nm)])||{};
+    return n*ATT_POINTS + Object.keys(h).length*TASK_POINTS;
+  }catch(e){ return 0; }
+}
 // 하루 1회 접속 점수 (중복 방지: 오늘 login 기록 없을 때만)
 function markLoginToday(){
   if(!me) return;
@@ -3580,7 +3597,7 @@ function logActivityCapped(type, dailyCap){
   ROOT.child('activity_log').set(arr);
 }
 // WAVE 더 구경하기(인스타/유튜브) 클릭 → 0.1점, 하루 0.5점 한도
-function clickExtLink(){ logActivityCapped('extlink', 0.5); }
+function clickExtLink(){ /* (0828_37) 인스타·유튜브 클릭 점수 없앰 */ }
 // 참고영상 재생 → 1회 3점, 하루 9점 한도 (+ 영상별 재생 카운트, 모두에게 연동)
 // counted=true 면 횟수 카운트까지(첫 재생), false 면 점수만(유튜브에서 보기 링크)
 let _playedVi={}; // 이번 페이지에서 카운트 처리한 영상(중복 transaction 방지)
@@ -3689,7 +3706,7 @@ function countActToday(user,type){
 // 사용자별 활동 점수 합산 (pts 누적, 구버전 레코드는 가중치 보정)
 function activityScore(user){
   const base=(DATA.activity_log||[]).filter(r=>r.user===user)
-    .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0);
+    .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0) + scoreExtra(user);
   const adj=(DATA.score_adj&&typeof DATA.score_adj[user]==='number')?DATA.score_adj[user]:0;
   return Math.max(0, base+adj);
 }
@@ -9706,7 +9723,7 @@ function flipLvCard(idx){
     // 다른 사람 카드의 뒷메모를 펼쳐보면 0.5점 (하루 3점 한도). 본인 카드는 제외.
     const m=(window._lvCardOrder||[])[idx];
     const isMe = m && me && (m.key===me || m.name===me);
-    if(m && !isMe) logActivityCapped('memopeek', 3);
+    // (0828_37) 뒷메모 구경 점수 없앰
   }
   else { _lvFlipped[idx]=false; _lvEditing[idx]=false; renderActivityCardBack(idx); }
 }
@@ -9779,7 +9796,7 @@ function flipMemberCard(idx){
   // 다른 사람 카드를 펼쳐볼 때: 점수(하루 한도) + 이번 방문 칭찬 판정
   if(willOpen && name && name!==myRealName()){
     if(markViewed(name)){
-      logActivityCapped('peek', 3); // 구경 0.1점, 하루 한도
+      // (0828_37) 스탯 구경 점수 없앰
     }
     _peekedThisVisit[name]=true; // 점수와 무관하게 이번 방문 기록
     checkAllViewed();
@@ -10457,7 +10474,7 @@ function pageActivity(){
   // 레벨 안내(진화 단계)
   const guide=`<div class="lv-guide">
     <b>🎮 레벨은 이렇게 올라가요!</b> 활동할 때마다 점수가 쌓이고, 50점마다 레벨이 올라요. <b>총 30레벨</b>까지 있어요!<br>
-    <span style="font-size:12px;color:#567;">접속 5점(하루 1회) · 일촌평 1점 · QnA 2점 · 퀴즈 정답 2점 · 그 외 곳곳에 숨겨진 히든 점수까지!!</span><br>
+    <span style="font-size:12px;color:#567;">⚽ 출석 10점 · 🌱 성장 과제 완료 10점 · 🏆 베스트 투표 3점 · 🎯 퀴즈 정답 2점 · 접속 5점(하루 1회) · 영상 보기 3점 · 파도스냅 3점 · QnA 2점 · 일촌평·댓글 1점</span><br>
     <span style="font-size:12px;color:#e0699a;font-weight:700;">🎁 10·20·30레벨 달성하면 회장님이 사비를 털어 준비한 소정의 상품이 있어요! (선착순 한정)</span>
     <div class="lv-guide-faces">
       ${MILESTONE_FACE_LEVELS.map(l=>`<span class="lv-guide-face">${levelFace(l,48)}<br><span style="font-size:10px;color:#8aa;">Lv.${l}</span></span>`).join('')}
@@ -10469,7 +10486,7 @@ function pageActivity(){
   if(adminLevel()===1){
     const rows=approvedUsers.map(m=>{
       const base=(DATA.activity_log||[]).filter(r=>r.user===m.name)
-        .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0);
+        .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0) + scoreExtra(m.name);
       const adj=(DATA.score_adj&&typeof DATA.score_adj[m.name]==='number')?DATA.score_adj[m.name]:0;
       const lv=scoreToLevel(m.score);
       return `<div class="sadj-row">
@@ -10504,7 +10521,7 @@ function setMemberScore(key, name){
   if(!Number.isFinite(target)||target<0) return alert('0 이상의 숫자를 입력하세요.');
   // 활동 내역 합계(보정 제외)
   const base=(DATA.activity_log||[]).filter(r=>r.user===name)
-    .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0);
+    .reduce((s,r)=>s+(typeof r.pts==='number'?r.pts:actPoints(r.type)),0) + scoreExtra(name);
   const adj=target-base; // 목표 - 활동내역 = 필요한 보정값
   const lv=scoreToLevel(target);
   if(!confirm(`${name} 님의 점수를 ${target}점 (Lv.${lv}) 으로 맞출까요?`)) return;
