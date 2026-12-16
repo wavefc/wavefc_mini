@@ -2261,9 +2261,6 @@ function mvpHomeCard(){
         <div class="mvp-home-s">동료들이 남긴 칭찬과 ${MVP_GROW_NAME}를 확인해 보세요</div>
         <button class="mvp-btn" onclick="mvpOpenSessionFeedback('${fbSk}')">▶ 열어 보기</button></div>`;
     }
-    if(isMember() && mvpMyAttName()){
-      h+=`<div style="text-align:right;margin:-2px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`;
-    }
     return h;
   }catch(e){ return ''; }
 }
@@ -2874,6 +2871,102 @@ function adminToolsSkillHtml(){
   .skill-ladder{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 4px;}
   .skill-step{font-size:11px;border:1px solid #b9cfe0;padding:3px 6px;color:#7a8a99;}
   .skill-step.on{background:#f5c518;color:#1a3a5c;border:2px solid #1a3a5c;font-weight:800;}
+  `;
+  document.head.appendChild(st);
+})();
+
+// ===== 🌊 오늘 할 일 홈 (0828_35) =====
+// 홈에는 '지금 할 일'만: D-day → (임원)레벨 기록 → 베스트 투표/피드백 → 내 레벨 → 새 공지 → 오늘의 퀴즈.
+// 예전 홈(미니룸·새 소식·일촌평)은 지우지 않고 맨 아래 '펼치기' 안에 둠.
+function _homeYmdNum(date){ const t=mvpYmd(date); return t?t.y*10000+t.m*100+t.d:0; }
+function _homeTodayNum(){ const d=new Date(Date.now()+9*3600000); return d.getUTCFullYear()*10000+(d.getUTCMonth()+1)*100+d.getUTCDate(); }
+function _homeDaysBetween(aNum,bNum){
+  const f=n=>Date.UTC(Math.floor(n/10000),Math.floor(n/100)%100-1,n%100);
+  return Math.round((f(bNum)-f(aNum))/86400000);
+}
+function _homeTimeLabel(t){
+  const m=String(t||'').match(/(\d{1,2}):(\d{2})/); if(!m) return '';
+  return parseInt(m[1],10)+'시'+(m[2]!=='00'?m[2]+'분':'');
+}
+// 가장 자주 쓰는 정기훈련 장소(이곳이 아니면 '다른 구장'으로 강조)
+function _homeUsualPlace(){
+  const c={}; (DATA.calendar||[]).forEach(e=>{ if(e&&e.etype==='정기훈련'&&e.place) c[e.place]=(c[e.place]||0)+1; });
+  let best='',n=0; Object.keys(c).forEach(p=>{ if(c[p]>n){ n=c[p]; best=p; } }); return best;
+}
+function homeDdayHtml(){
+  try{
+    const today=_homeTodayNum();
+    const ev=(DATA.calendar||[]).filter(e=>e&&e.date&&e.etype!=='회식'&&_homeYmdNum(e.date)>=today)
+      .sort((a,b)=>_homeYmdNum(a.date)-_homeYmdNum(b.date)||String(a.time||'').localeCompare(String(b.time||'')))[0];
+    if(!ev) return `<div class="home-dday"><span class="home-dday-t">📅 다음 일정이 아직 없어요</span></div>`;
+    const dd=_homeDaysBetween(today,_homeYmdNum(ev.date));
+    const kind=ev.etype||'정기훈련';
+    const word=kind==='친선경기'?'친선전':kind==='대회'?'대회':kind==='특별훈련'?'특별훈련':kind==='기타'?(ev.memo||'일정'):'훈련';
+    const icon=kind==='친선경기'?'⚽':kind==='대회'?'🏆':'📅';
+    const usual=_homeUsualPlace();
+    const other=ev.place&&usual&&ev.place!==usual;
+    const place=ev.place?`<span class="${other?'home-dday-other':''}">${other?'📍':''}${esc(ev.place)}</span>`:'';
+    const tm=_homeTimeLabel(ev.time);
+    const head=dd===0?`${icon} 오늘 ${esc(word)}! <b>D-DAY</b>`:`${icon} 다음 ${esc(word)}까지 <b>D-${dd}</b>`;
+    const t=mvpYmd(ev.date);
+    return `<div class="home-dday${kind==='친선경기'?' pink':''}${dd===0?' today':''}" onclick="go('cal')">
+      <span class="home-dday-t">${head}</span>
+      <span class="home-dday-s">${t.m}/${t.d} · ${place}${tm?' · '+tm:''}</span></div>`;
+  }catch(e){ return ''; }
+}
+function homeNoticeLine(){
+  try{
+    const ns=(DATA.notices||[]).filter(n=>n&&n.ts&&(!n.secret||isMember())).sort((a,b)=>(b.ts||0)-(a.ts||0));
+    const n=ns[0]; if(!n||Date.now()-n.ts>7*86400000) return '';
+    return `<div class="home-notice" onclick="go('notice')">📢 새 공지 · ${esc(n.title||'공지사항')} ›</div>`;
+  }catch(e){ return ''; }
+}
+// 지금 해야 할 일이 있는지(투표·피드백·레벨 기록)
+function homeHasTodo(){
+  try{
+    if(mvpMyOpenSessions().some(s=>!mvpMyVote(mvpSessKey(s)))) return true;
+    if(mvpNewFeedbackSk()) return true;
+    if(skillRateSessions().some(s=>!skillMyRated(mvpSessKey(s)))) return true;
+  }catch(e){}
+  return false;
+}
+let _homeMoreOpen=(function(){ try{ return sessionStorage.getItem('wavefc_home_more')==='1'; }catch(e){ return false; } })();
+function toggleHomeMore(){
+  _homeMoreOpen=!_homeMoreOpen;
+  try{ sessionStorage.setItem('wavefc_home_more',_homeMoreOpen?'1':''); }catch(e){}
+  renderPage('home');
+}
+function pageHome(){
+  const todo=homeHasTodo();
+  const loginHint=!me?`<div class="home-empty">🔑 로그인하면 내 투표·피드백·레벨이 여기에 나와요</div>`:'';
+  const empty=(me&&!todo)?`<div class="home-empty">오늘은 할 일을 다 했어요 🌊</div>`:'';
+  return `
+    <div class="home-today">
+      ${homeDdayHtml()}
+      ${skillHomeCard()}
+      ${mvpHomeCard()}
+      ${empty}${loginHint}
+      ${skillHomeLine()}
+      ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 10px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
+      ${homeNoticeLine()}
+      ${quizCard()}
+      <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 · 일촌평 접기':'▼ 미니룸 · 새 소식 · 일촌평 펼치기'}</div>
+    </div>
+    ${_homeMoreOpen?pageHomeClassic(true):''}`;
+}
+(function(){
+  const st=document.createElement('style');
+  st.textContent=`
+  .home-today{margin-bottom:10px;}
+  .home-dday{display:flex;flex-direction:column;gap:2px;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eaf4fb;padding:10px 12px;margin:0 0 10px;cursor:pointer;}
+  .home-dday.pink{background:#fde8f1;}
+  .home-dday.today{background:#fff4c2;}
+  .home-dday-t{font-weight:800;color:#1a3a5c;font-size:15px;}
+  .home-dday-s{font-size:12px;color:#4a6070;}
+  .home-dday-other{background:#f5c518;color:#1a3a5c;font-weight:800;padding:0 4px;}
+  .home-empty{border:2px dashed #b9cfe0;padding:10px 12px;margin:0 0 10px;font-size:13px;color:#4a6070;text-align:center;}
+  .home-notice{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fff;padding:8px 12px;margin:0 0 10px;font-size:13px;color:#c0392b;font-weight:700;cursor:pointer;}
+  .home-more-toggle{text-align:center;font-size:12px;color:#2176a8;cursor:pointer;padding:10px 0 4px;text-decoration:underline;}
   `;
   document.head.appendChild(st);
 })();
@@ -5779,7 +5872,8 @@ function applyNoticeDefaultOpen(){
   }
   feedSel=0;
 }
-function pageHome(){
+// 예전 홈(미니룸·새 소식·일촌평). 새 홈 아래 '펼치기'에서만 보임
+function pageHomeClassic(noQuiz){
   const feed=buildFeed();
   const top=feed.slice(0,5);
   // 우측 미리보기 리스트
@@ -5925,7 +6019,6 @@ function pageHome(){
     </div>` : '';
 
   return `
-    ${skillHomeCard()}${mvpHomeCard()}${skillHomeLine()}
     <div class="minisection">
       <div class="mr-left">
         <div class="mr-img-head">⚽ WAVE FC Mini-Room</div>
@@ -5935,7 +6028,7 @@ function pageHome(){
           ${roomHotspots()}
           ${bubbleHtml}
         </div>
-        ${quizCard()}
+        ${noQuiz?'':quizCard()}
       </div>
       <div class="mr-right">
         <div class="mr-news-h">📌 새 소식</div>
