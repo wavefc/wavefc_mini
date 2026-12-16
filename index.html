@@ -1895,6 +1895,17 @@
     body .cal-ev .cal-place{display:inline-block;margin-top:1px;}
     body .cal-ev br{display:none;}
   }
+
+  /* ===== 0828_60 휴대폰 달력: 공휴일 이름 줄바꿈(크리스/마스) ===== */
+  @media(max-width:680px){
+    body .cal-holi{white-space:nowrap !important;overflow:visible !important;text-overflow:clip !important;line-height:1.2 !important;font-size:8.5px !important;}
+  }
+
+  .cal-holi .m-br{display:none;}
+  @media(max-width:680px){
+    body .cal-holi .m-br{display:inline;}
+    body .cal-ev .cal-place{display:table !important;}
+  }
 </style>
 </head>
 <body class="bg-grid">
@@ -9401,12 +9412,12 @@ function pageCalendar(){
     const dow=new Date(y,m,d).getDay();
     const holi=holidayName(y,m+1,d);
     const isRed=(dow===0)||!!holi; // 일요일 or 공휴일 = 빨강/분홍
-    const evHtml=evs.map(e=>`<div class="cal-ev" style="background:${eventColor(e)}" title="${esc(e.etype)} ${esc(e.time||'')} ${esc(e.place||'')} ${esc(e.memo||'')}">${e.time?'<span class="cal-time">'+esc(shortTime(e.time))+'</span> ':''}${esc(e.etype)}${e.place?'<br><span class="cal-place">📍'+esc(shortPlace(e.place))+'</span>':''}${isExec?` <span class="cal-ev-x" onclick="event.stopPropagation();delCalEvent(${e._i})">×</span>`:''}</div>`).join('');
+    const evHtml=evs.map(e=>`<div class="cal-ev" style="background:${eventColor(e)}" title="${esc(e.etype)} ${esc(e.time||'')} ${esc(e.place||'')} ${esc(e.memo||'')}">${e.time?'<span class="cal-time">'+esc(shortTime(e.time))+'</span> ':''}${esc(e.etype==='정기훈련'?'정기':e.etype)}${e.place?'<br><span class="cal-place">📍'+esc(shortPlace(e.place))+'</span>':''}${isExec?` <span class="cal-ev-x" onclick="event.stopPropagation();delCalEvent(${e._i})">×</span>`:''}</div>`).join('');
     // 그 날 일지가 있으면 📝 배지 — 클릭 시 아래 일지로 이동/펼침
     const diaryBadge=dLogs.length
       ? `<div class="cal-diary-badge" title="이 날 훈련일지 보기" onclick="event.stopPropagation();openDiaryOnCal(${dLogs[0]._i})">📝 일지${dLogs.length>1?' '+dLogs.length:''}</div>`
       : '';
-    const holiBadge=holi?`<div class="cal-holi">${esc(holi)}</div>`:'';
+    const holiBadge=holi?`<div class="cal-holi">${String(holi).length>=5?esc(String(holi).slice(0,3))+'<br class="m-br">'+esc(String(holi).slice(3)):esc(holi)}</div>`:''; // 0828_60: 휴대폰에서 3글자 뒤 줄바꿈
     // 날짜 셀 클릭: 일지가 있으면 누구나 그 날 일지로 이동
     const cellClick = dLogs.length ? `onclick="openDiaryOnCal(${dLogs[0]._i})" style="cursor:pointer;"` : '';
     cells+=`<div class="cal-cell ${isRed?'sun':''} ${dow===6?'sat':''} ${holi?'holiday':''} ${evs.length?'has-event':''} ${dLogs.length?'has-diary':''}" ${cellClick}>
