@@ -1658,6 +1658,42 @@
     body .quiz-stat ~ table.lst td{font-size:11px !important;padding:5px 3px;}
     body .quiz-stat ~ table.lst td div{font-size:10px !important;}
   }
+
+  /* ===== 0828_46: 홈 능력치·퀴즈 랭킹, 더보기 아래로, 퀴즈 글자 ===== */
+  .home-card{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fff;padding:7px 9px;font-size:12px;color:#1a3a5c;}
+  .home-card-h{font-weight:800;font-size:13px;margin-bottom:4px;white-space:nowrap;}
+  .home-card-h small{font-weight:400;font-size:10px;color:#7a8a99;}
+  .hts-row{display:flex;align-items:center;gap:4px;font-size:10px;line-height:1.6;}
+  .hts-l{flex:0 0 40px;color:#4a6070;white-space:nowrap;letter-spacing:-.5px;}
+  .hts-bar{flex:1;height:6px;background:#eaf3fb;}
+  .hts-bar i{display:block;height:100%;}
+  .hts-row b{flex:0 0 18px;text-align:right;font-size:10px;}
+  .hqr{cursor:pointer;}
+  .hqr-row{display:flex;align-items:center;gap:5px;font-size:12px;padding:2px 0;border-bottom:1px dashed #e0ebf2;}
+  .hqr-row:last-child{border-bottom:0;}
+  .hqr-row.me{background:#eaf3fb;}
+  .hqr-row span:first-child{flex:0 0 18px;text-align:center;}
+  .hqr-n{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .hqr-row b{color:#1a9d5a;}
+  body .home-row2.home-row2b{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);}
+  .home-card{min-width:0;overflow:hidden;}
+  .home-card-h small{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  body .home-row2.home-row2b:empty{display:none;}
+  @media(max-width:680px){
+    /* 더보기: 메뉴 바로 아래로 쭉 */
+    body .right .more-wrap.open{position:static;width:44px;padding:0;border:none;box-shadow:none;background:transparent;gap:3px;}
+    body .right .more-wrap.open .tab-btn{width:44px;padding:7px 1px;font-size:9.5px;line-height:1.2;letter-spacing:-1px;word-break:break-all;white-space:normal;border-radius:7px;background:#fff;color:var(--frame-dark,#1a3a5c);border:1px solid var(--tab-active);}
+    body #moreWrap.open ~ #adminPanelBox:not([style*="none"]){position:static;width:44px;}
+    body #moreWrap.open ~ #adminPanelBox .c-admin{font-size:9px;padding:5px 1px;display:block;text-align:center;}
+    body .right{max-height:calc(100vh - 36px);overflow-y:auto;}
+    /* 퀴즈 숫자 칸: 모두 같은 크기, 한 줄 */
+    body .qz-stat-v{font-size:20px;}
+    body .qz-stat-u{font-size:9px;}
+    body .qz-stat-t{font-size:9px;}
+    body .qz-yr{display:none;}
+    body .home-card{padding:6px 7px;}
+    body .home-card-h{font-size:12px;}
+  }
 </style>
 </head>
 <body class="bg-grid">
@@ -3150,6 +3186,34 @@ function homeDdayHtml(){
       <span class="home-dday-s">${t.m}/${t.d} · ${place}${tm?' · '+tm:''}</span></div>`;
   }catch(e){ return ''; }
 }
+// ===== 홈: 우리 팀 능력치 · 퀴즈 랭킹 (0828_46) =====
+function homeTeamStatHtml(){
+  try{
+    const names=Object.keys(DATA.member_stats2||{}).filter(k=>{ const st=getStats2(k); return hasAnyStat2(st); });
+    if(!names.length) return '';
+    const groups=SR_GROUPS.filter(g=>g.key!=='GK'&&g.key!=='TEC');
+    const all=names.map(n=>getStats2(n));
+    const ovr=Math.round(all.reduce((s,st)=>s+statOVR2(st),0)/all.length);
+    const bars=groups.map(g=>{
+      const v=Math.round(all.reduce((s,st)=>s+groupAvg2(st,g),0)/all.length);
+      return `<div class="hts-row"><span class="hts-l">${esc(g.label)}</span><span class="hts-bar"><i style="width:${Math.min(100,v)}%;background:${g.color}"></i></span><b>${v}</b></div>`;
+    }).join('');
+    return `<div class="home-card hts"><div class="home-card-h">🌊 우리 팀 능력치 <small>평균 OVR <b>${ovr}</b> · ${all.length}명</small></div>${bars}</div>`;
+  }catch(e){ return ''; }
+}
+function homeQuizRankHtml(){
+  try{
+    const by={};
+    (DATA.quiz_records||[]).forEach(r=>{ if(!r||!r.user) return; const u=(by[r.user]=by[r.user]||{t:0,o:0}); u.t++; if(r.correct) u.o++; });
+    const arr=Object.keys(by).filter(u=>by[u].t>=15).map(u=>({u,t:by[u].t,o:by[u].o,rate:Math.round(by[u].o/by[u].t*100)})).sort((a,b)=>b.rate-a.rate||b.o-a.o);
+    if(!arr.length) return '';
+    const md=['🥇','🥈','🥉'];
+    const top=arr.slice(0,3).map((x,i)=>`<div class="hqr-row${x.u===me?' me':''}"><span>${md[i]}</span><span class="hqr-n">${esc(x.u)}</span><b>${x.rate}%</b></div>`).join('');
+    const mi=arr.findIndex(x=>x.u===me);
+    const mine=(me&&mi>=3)?`<div class="hqr-row me"><span>${mi+1}</span><span class="hqr-n">${esc(me)} (나)</span><b>${arr[mi].rate}%</b></div>`:'';
+    return `<div class="home-card hqr" onclick="go('quiz')"><div class="home-card-h">🎯 퀴즈 랭킹 <small>정답률 ›</small></div>${top}${mine}</div>`;
+  }catch(e){ return ''; }
+}
 function homeNoticeLine(){
   try{
     const ns=(DATA.notices||[]).filter(n=>n&&n.ts&&(!n.secret||isMember())).sort((a,b)=>(b.ts||0)-(a.ts||0));
@@ -3183,6 +3247,7 @@ function pageHome(){
       ${loginHint}
       ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
       ${homeNoticeLine()}
+      <div class="home-row2 home-row2b">${homeTeamStatHtml()}${homeQuizRankHtml()}</div>
       <div class="home-guest">${pageHomeClassic(true,'guest')}</div>
       ${quizCard()}
       <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 접기':'▼ 미니룸 · 새 소식 펼치기'}</div>
@@ -4381,7 +4446,7 @@ function pageQuiz(){
         comment=`<div style="font-size:11px;color:#c0392b;margin-top:3px;">${esc(shownTxt)}${editBtn}</div>`;
       }
       return `<tr>
-        <td style="font-size:12px;color:#888;white-space:nowrap;">${esc(r.date||'')}</td>
+        <td style="font-size:12px;color:#888;white-space:nowrap;">${esc(r.date||'').replace(/^(\d{4}[.\-\/])/,'<span class="qz-yr">$1</span>')}</td>
         ${showUser?`<td style="font-weight:600;white-space:nowrap;">${esc(r.user||'')}</td>`:''}
         <td style="font-size:13px;line-height:1.5;white-space:normal;word-break:break-all;">${esc(r.q||'')}${comment}</td>
         <td style="font-size:12px;text-align:center;white-space:normal;word-break:break-all;color:#555;">${esc(String(myAns||'-'))}</td>
@@ -4426,7 +4491,7 @@ function pageQuiz(){
     .map(u=>({u, t:qByUser[u].t, o:qByUser[u].o, rate:Math.round(qByUser[u].o/qByUser[u].t*100)}))
     .sort((a,b)=> b.rate-a.rate || b.o-a.o);
   const myRankIdx=rankArr.findIndex(x=>x.u===me);
-  const myRankTxt = myT<MIN_Q ? `${MIN_Q}회+부터` : (myRankIdx>=0?`${myRankIdx+1}위 / ${rankArr.length}명`:'-');
+  const myRankTxt = myT<MIN_Q ? `-<span class="qz-stat-u">${MIN_Q}회부터</span>` : (myRankIdx>=0?`${myRankIdx+1}<span class="qz-stat-u">위/${rankArr.length}명</span>`:'-');
   // 랭킹보드 TOP5
   const medal=['🥇','🥈','🥉','4','5'];
   const boardHtml = rankArr.slice(0,5).map((x,i)=>`
@@ -4442,7 +4507,7 @@ function pageQuiz(){
       <div class="qz-stat-grid">
         <div class="qz-stat-card"><div class="qz-stat-t">🎯 내 참여</div><div class="qz-stat-v">${myT}<span class="qz-stat-u">회</span></div></div>
         <div class="qz-stat-card"><div class="qz-stat-t">✅ 정답률</div><div class="qz-stat-v" style="color:#1a9d5a;">${myRate}<span class="qz-stat-u">%</span></div></div>
-        <div class="qz-stat-card"><div class="qz-stat-t">🏆 내 랭킹</div><div class="qz-stat-v rank" style="color:#b7791f;">${myRankTxt}</div></div>
+        <div class="qz-stat-card"><div class="qz-stat-t">🏆 내 랭킹</div><div class="qz-stat-v" style="color:#b7791f;">${myRankTxt}</div></div>
         <div class="qz-stat-card"><div class="qz-stat-t">🔥 최고 연속정답</div><div class="qz-stat-v" style="color:#e0503a;">${myCombo}<span class="qz-stat-u">콤보</span></div></div>
       </div>
       <div class="qz-board">
