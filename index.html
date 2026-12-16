@@ -1784,6 +1784,25 @@
     body .place-toggle,body .diary-goto-btn{font-size:11px !important;padding:5px 9px !important;}
     body .place-row,body .place-row *{font-size:11px !important;}
   }
+
+  /* ===== 0828_51 ===== */
+  .hms-leg{font-size:10px;text-align:center;color:#5a7585;margin-top:1px;}
+  .hms-me{color:#2176a8;font-weight:800;}
+  .hms-tm{color:#9aa6ae;font-weight:700;margin-left:6px;}
+  @media(max-width:680px){
+    /* 공지: 글씨 더 작게 */
+    body .notice-skin .qna-q{font-size:11.5px !important;line-height:1.35;}
+    body .notice-skin .qna-src{font-size:9px !important;}
+    body .notice-skin .nt-pinlabel{font-size:9px !important;}
+    body .notice-skin .nt-mega{font-size:10px;}
+    body .notice-skin .nt-row{padding:5px 8px !important;}
+    body .notice-skin .qna-a,body .notice-skin .qna-a *{font-size:11px !important;line-height:1.5 !important;}
+    body .notice-skin .qna-a img{max-width:100% !important;height:auto !important;}
+    /* 달력: 화요일 칸만 넓던 것 줄이기 */
+    body .cal-grid{grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,1.8fr) repeat(4,minmax(0,1fr)) !important;}
+    body .cal-ev{word-break:keep-all;}
+    body .cal-ev .cal-ev-x{font-size:8px !important;}
+  }
 </style>
 </head>
 <body class="bg-grid">
@@ -2543,10 +2562,16 @@ function mvpSessKey(s){ const t=mvpYmd(s&&s.date); return t?(t.y+'-'+t.m+'-'+t.d
 function mvpMonthOf(sk){ const p=String(sk).split('-'); return p[0]+'-'+p[1]; }
 function mvpSessLabel(sk){ const p=String(sk).split('-'); return p[1]+'/'+p[2]; }
 function mvpOpenTs(sk){ const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2],MVP_OPEN_HOUR-9,0,0); }
-function mvpDeadlineTs(sk){ const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2]+1,MVP_DEADLINE_HOUR-9,0,0); }
+// (0828_51) 회장님 요청으로 마감을 따로 늘린 훈련 (한국시간)
+const MVP_DEADLINE_OVERRIDE={'2026-12-15':'2026-12-17T18:00:00+09:00'};
+function mvpDeadlineTs(sk){
+  const o=MVP_DEADLINE_OVERRIDE[sk]; if(o) return Date.parse(o);
+  const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2]+1,MVP_DEADLINE_HOUR-9,0,0);
+}
 function mvpDeadlineLabel(sk){
   const d=new Date(mvpDeadlineTs(sk)+9*3600000);
-  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' 오전 '+MVP_DEADLINE_HOUR+'시';
+  const h=d.getUTCHours();
+  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' '+(h<12?'오전 '+h:'오후 '+(h===12?12:h-12))+'시';
 }
 function mvpLeftLabel(sk){
   const ms=mvpDeadlineTs(sk)-Date.now(); if(ms<=0) return '마감';
@@ -3277,6 +3302,38 @@ function homeDdayHtml(){
   }catch(e){ return ''; }
 }
 // ===== 홈: 우리 팀 능력치 · 퀴즈 랭킹 (0828_46) =====
+// (0828_51) 홈: 내 능력치 육각형. 내 스탯이 없으면 팀 평균 막대로.
+function homeMyStatHtml(){
+  try{
+    if(!me || !isMember()) return homeTeamStatHtml();
+    const nm=myRealName(); if(!nm) return homeTeamStatHtml();
+    let st=getStats2(nm);
+    if(!hasAnyStat2(st)) st=getStats2(mvpAttName(nm));
+    if(!hasAnyStat2(st)) return homeTeamStatHtml();
+    const groups=SR_GROUPS.filter(g=>g.key!=='GK'&&g.key!=='TEC');
+    const names=Object.keys(DATA.member_stats2||{}).filter(k=>hasAnyStat2(getStats2(k)));
+    const all=names.map(n=>getStats2(n));
+    const mine=groups.map(g=>groupAvg2(st,g));
+    const team=groups.map(g=>all.length?Math.round(all.reduce((a,x)=>a+groupAvg2(x,g),0)/all.length):0);
+    const W=150,H=128,cx=75,cy=66,R=40,N=groups.length;
+    const ang=i=>(-90+i*360/N)*Math.PI/180;
+    const pt=(i,r)=>[(cx+r*Math.cos(ang(i))).toFixed(1),(cy+r*Math.sin(ang(i))).toFixed(1)];
+    const poly=vals=>vals.map((v,i)=>pt(i,R*Math.max(0.04,Math.min(100,v)/100)).join(',')).join(' ');
+    let grid='';
+    [0.33,0.66,1].forEach(f=>{ grid+=`<polygon points="${groups.map((g,i)=>pt(i,R*f).join(',')).join(' ')}" fill="none" stroke="#d9e4ec" stroke-width="0.8"/>`; });
+    groups.forEach((g,i)=>{ const p=pt(i,R); grid+=`<line x1="${cx}" y1="${cy}" x2="${p[0]}" y2="${p[1]}" stroke="#e4ecf2" stroke-width="0.6"/>`; });
+    let labels='';
+    groups.forEach((g,i)=>{
+      const p=pt(i,R+15);
+      labels+=`<text x="${p[0]}" y="${p[1]-3}" text-anchor="middle" font-size="8.5" font-weight="800" fill="${g.color}">${esc(g.label)}</text><text x="${p[0]}" y="${+p[1]+6}" text-anchor="middle" font-size="8" font-weight="700" fill="#1a3a5c">${mine[i]}</text>`;
+    });
+    const svg=`<svg class="hms-svg" viewBox="0 0 ${W} ${H}" width="100%" style="max-width:190px;display:block;margin:0 auto;">${grid}
+      <polygon points="${poly(team)}" fill="none" stroke="#9aa6ae" stroke-width="1" stroke-dasharray="3 2"/>
+      <polygon points="${poly(mine)}" fill="#3aa0d8" fill-opacity="0.3" stroke="#2176a8" stroke-width="1.6"/>${labels}</svg>`;
+    return `<div class="home-card hms"><div class="home-card-h">📊 내 능력치 <small>OVR <b>${statOVR2(st)}</b></small></div>${svg}
+      <div class="hms-leg"><span class="hms-me">━ 나</span> <span class="hms-tm">┅ 팀 평균</span></div></div>`;
+  }catch(e){ return homeTeamStatHtml(); }
+}
 function homeTeamStatHtml(){
   try{
     const names=Object.keys(DATA.member_stats2||{}).filter(k=>{ const st=getStats2(k); return hasAnyStat2(st); });
@@ -3337,7 +3394,7 @@ function pageHome(){
       ${loginHint}
       ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
       ${homeNoticeLine()}
-      <div class="home-row2 home-row2b">${homeTeamStatHtml()}${homeQuizRankHtml()}</div>
+      <div class="home-row2 home-row2b">${homeMyStatHtml()}${homeQuizRankHtml()}</div>
       <div class="home-guest">${pageHomeClassic(true,'guest')}</div>
       ${quizCard()}
       <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 접기':'▼ 미니룸 · 새 소식 펼치기'}</div>
