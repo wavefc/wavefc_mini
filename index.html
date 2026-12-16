@@ -1901,6 +1901,7 @@ const ACT_POINTS={
   memopeek:0.5,// 다른 사람 활동현황 뒷메모 확인(하루 3점 한도)
   memowrite:2, // 활동현황 메모 작성(하루 2점 = 하루 1번)
   profileset:2, // 성장일기 프로필(목표/툴/보완점) 작성(칸별 하루 1회 2점)
+  mvpvote:3,  // 베스트 플레이어 투표(훈련당 1번 3점)
   snap:3       // 파도스냅 사진/영상 게시글 작성(1게시물 3점, 하루 1번=하루 3점 한도)
 };
 function actPoints(type){ return ACT_POINTS[type]!==undefined?ACT_POINTS[type]:1; }
@@ -2132,6 +2133,751 @@ function dismissTop6BonusModal(){
   if(!list.length) delete pending[me]; else pending[me]=list;
   ROOT.child('top6_bonus_pending').set(pending);
 }
+// ===== 🏆 베스트 플레이어 투표 (0828_32) =====
+// 훈련(출석부 세션)마다 그날 '출석' 체크된 회원끼리 베스트 3명(+이유) / 워스트 0~1명(+이유)을 익명 투표.
+// 회원: 내가 받은 칭찬 이유만(이름 없이) / 관리자1: 누가 누구에게 어떤 이유로 했는지 전부.
+// 저장: mvp_votes/{세션키}/{뒤섞은 투표자키} = {best:[{to,r:[이유]}], worst:{to,r}|null, ts}
+const MVP_NAME_ALIAS={'장윤ㅎ':'장윤희'}; // 홈피 계정 이름 → 출석부 이름
+const MVP_DEFAULT_BEST=['패스가 좋아요','분위기를 밝게 해줘요','끝까지 열심히 뛰어요','수비를 잘 도와줘요','말(콜)을 잘해줘요','실력이 쑥 늘었어요','매너가 좋아요','결정적인 골'];
+// 아쉬워요(투표자에게 보이는 이유) → 받는 사람에게는 '🌱 성장 포인트'(다음 행동 문구)로 전해짐
+const MVP_DEFAULT_WORST_ITEMS=[
+  {r:'플레이가 거칠어요', tip:'몸싸움을 조금만 부드럽게 해 볼까요? 부딪혔다면 먼저 "괜찮아요?" 한마디!'},
+  {r:'개인플레이가 심해요', tip:'공을 한 번 더 나눠 주면 팀이 더 살아나요.'},
+  {r:'지시가 심해요', tip:'지시 대신 "좋아!" 한마디를 먼저 해 볼까요?'},
+  {r:'수비를 안 해요', tip:'공을 뺏기면 골대로 가는 길부터 같이 막아 줘요.'},
+  {r:'의욕이 없어요', tip:'한 번 뛰었는데 공이 안 와도, 다른 빈자리로 한 번 더 움직여 봐요.'},
+  {r:'말이 날카로워요', tip:'실수한 동료에게 "괜찮아, 다음!" 한마디면 분위기가 살아나요.'}
+];
+const MVP_DEFAULT_WORST=MVP_DEFAULT_WORST_ITEMS.map(x=>x.r);
+const MVP_TIP_FALLBACK='다음 훈련에서 이 부분을 한 번만 더 신경 써 봐요.';
+const MVP_WORST_NAME='아쉬워요';      // 투표할 때 부르는 이름
+const MVP_GROW_NAME='🌱 성장 포인트'; // 받는 사람에게 보이는 이름
+const MVP_TITLE='이달의 베스트플레이어';
+const MVP_OPEN_HOUR=18;     // 훈련 당일 18시(한국시간)부터 투표 열림
+const MVP_DEADLINE_HOUR=10; // 다음날 오전 10시 마감
+const MVP_PICKS=3;          // 베스트 인원
+const MVP_WARN_AT=3;        // 워스트 누적 N번마다 경고
+const MVP_SITE_URL='https://wavefc.github.io/wavefc_mini/';
+
+function mvpAttName(n){ return MVP_NAME_ALIAS[n]||n; }
+function mvpMyAttName(){ const n=myRealName(); return n?mvpAttName(n):''; }
+function mvpWorstItems(){
+  const s=DATA.mvp_settings||{};
+  const a=Array.isArray(s.worstItems)?s.worstItems.filter(x=>x&&x.r):[];
+  return a.length?a:MVP_DEFAULT_WORST_ITEMS;
+}
+function mvpReasons(kind){
+  if(kind==='worst') return mvpWorstItems().map(x=>x.r);
+  const a=(DATA.mvp_settings||{}).bestReasons;
+  return (Array.isArray(a)&&a.length)?a:MVP_DEFAULT_BEST;
+}
+// 아쉬워요 이유 → 성장 포인트 문구
+function mvpTip(r){
+  const hit=mvpWorstItems().find(x=>x.r===r) || MVP_DEFAULT_WORST_ITEMS.find(x=>x.r===r);
+  return (hit&&hit.tip)?hit.tip:MVP_TIP_FALLBACK;
+}
+// 결과 공개 = 마감 이후(익명 보호: 훈련 직후엔 누가 눌렀는지 추측할 수 있어서)
+function mvpIsClosed(sk){ return Date.now()>=mvpDeadlineTs(sk); }
+// 투표자 이름을 알아보기 어렵게 뒤섞어 키로 사용 (Firebase 키에 쓸 수 있는 글자만)
+function mvpEnc(name){
+  try{ return btoa(unescape(encodeURIComponent('w~'+name))).replace(/=+$/,'').split('').reverse().join('').replace(/\+/g,'-').replace(/\//g,'_'); }catch(e){ return ''; }
+}
+function mvpDec(k){
+  try{
+    let s=String(k).replace(/-/g,'+').replace(/_/g,'/').split('').reverse().join('');
+    while(s.length%4) s+='=';
+    const t=decodeURIComponent(escape(atob(s)));
+    return t.indexOf('w~')===0?t.slice(2):'?';
+  }catch(e){ return '?'; }
+}
+// 세션 날짜 → {y,m,d}
+function mvpYmd(date){
+  const p=String(date||'').trim().split(/[\/\.\-\s]/).map(x=>parseInt(x,10)).filter(x=>!isNaN(x));
+  if(p.length>=3) return {y:p[0],m:p[1],d:p[2]};
+  if(p.length===2) return {y:new Date().getFullYear(),m:p[0],d:p[1]};
+  return null;
+}
+function mvpSessKey(s){ const t=mvpYmd(s&&s.date); return t?(t.y+'-'+t.m+'-'+t.d):''; }
+function mvpMonthOf(sk){ const p=String(sk).split('-'); return p[0]+'-'+p[1]; }
+function mvpSessLabel(sk){ const p=String(sk).split('-'); return p[1]+'/'+p[2]; }
+function mvpOpenTs(sk){ const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2],MVP_OPEN_HOUR-9,0,0); }
+function mvpDeadlineTs(sk){ const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2]+1,MVP_DEADLINE_HOUR-9,0,0); }
+function mvpDeadlineLabel(sk){
+  const d=new Date(mvpDeadlineTs(sk)+9*3600000);
+  return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+' 오전 '+MVP_DEADLINE_HOUR+'시';
+}
+function mvpLeftLabel(sk){
+  const ms=mvpDeadlineTs(sk)-Date.now(); if(ms<=0) return '마감';
+  const h=Math.floor(ms/3600000), m=Math.floor((ms%3600000)/60000);
+  return h>0?(h+'시간 '+m+'분 남음'):(m+'분 남음');
+}
+// 투표 대상 세션(회식 제외, 날짜 있는 것)
+function mvpSessions(){
+  return sortAttendance(DATA.attendance||[]).filter(s=>s&&s.present&&mvpSessKey(s)&&s.etype!=='회식');
+}
+function mvpSessionByKey(sk){ return mvpSessions().filter(s=>mvpSessKey(s)===sk).pop()||null; }
+// 그날 '출석(true)' 한 사람 = 후보(체험 E·결석 등은 제외)
+function mvpPresent(s){ const pr=(s&&s.present)||{}; return Object.keys(pr).filter(n=>pr[n]===true); }
+// 출석부 이름 → 홈피 계정 키(없으면 '')
+function mvpUserKeyOf(attName){
+  const users=DATA.users||{};
+  for(const k of Object.keys(users)){ const u=users[k]; if(u&&u.approved===true&&u.name&&mvpAttName(u.name)===attName) return k; }
+  return '';
+}
+function mvpVotesOf(sk){ return ((DATA.mvp_votes||{})[sk])||{}; }
+function mvpMyVote(sk){ const me2=mvpMyAttName(); return me2?(mvpVotesOf(sk)[mvpEnc(me2)]||null):null; }
+// 지금 내가 투표할 수 있는(열려 있는) 세션 목록
+function mvpMyOpenSessions(){
+  if(!isMember()) return [];
+  const my=mvpMyAttName(); if(!my) return [];
+  const now=Date.now();
+  return mvpSessions().filter(s=>{
+    const sk=mvpSessKey(s);
+    return s.present[my]===true && now>=mvpOpenTs(sk) && now<mvpDeadlineTs(sk) && mvpPresent(s).length>=2;
+  });
+}
+
+// ---------- 홈 화면 카드 ----------
+function mvpHomeCard(){
+  try{
+    let h='';
+    const open=mvpMyOpenSessions();
+    open.forEach(s=>{
+      const sk=mvpSessKey(s); const done=!!mvpMyVote(sk);
+      h+=`<div class="mvp-home${done?' done':''}">
+        <div class="mvp-home-t">${done?'✅':'🏆'} ${mvpSessLabel(sk)} 베스트 플레이어 투표${done?' 완료!':''}</div>
+        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 익명 · +3점'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
+        <button class="mvp-btn${done?' ghost':''}" onclick="mvpOpenVote('${sk}')">${done?'수정하기':'▶ 투표하기'}</button>
+      </div>`;
+    });
+    const aw=mvpLatestAward();
+    if(aw){
+      h+=`<div class="mvp-home award"><div class="mvp-home-t">🏆 ${esc(mvpMonthLabel(aw.month))} ${MVP_TITLE}</div>
+        <div class="mvp-home-s"><b>${esc(aw.name)}</b> 님 축하해요! 👏</div></div>`;
+    }
+    const fbSk=mvpNewFeedbackSk();
+    if(fbSk){
+      h+=`<div class="mvp-home done"><div class="mvp-home-t">💌 ${mvpSessLabel(fbSk)} 훈련 피드백이 도착했어요!</div>
+        <div class="mvp-home-s">동료들이 남긴 칭찬과 ${MVP_GROW_NAME}를 확인해 보세요</div>
+        <button class="mvp-btn" onclick="mvpOpenSessionFeedback('${fbSk}')">▶ 열어 보기</button></div>`;
+    }
+    if(isMember() && mvpMyAttName()){
+      h+=`<div style="text-align:right;margin:-2px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`;
+    }
+    return h;
+  }catch(e){ return ''; }
+}
+function mvpMonthLabel(mk){ const p=String(mk).split('-'); return p[0]+'년 '+p[1]+'월'; }
+// 가장 최근 확정된 '이달의 베스트플레이어'
+function mvpLatestAward(){
+  const aw=DATA.mvp_awards||{};
+  const ks=Object.keys(aw).filter(k=>aw[k]&&aw[k].name).sort((a,b)=>{ const x=a.split('-').map(Number), y=b.split('-').map(Number); return (x[0]*100+x[1])-(y[0]*100+y[1]); });
+  if(!ks.length) return null;
+  const k=ks[ks.length-1];
+  return {month:k, name:aw[k].name};
+}
+// 활동현황 카드 등에 붙는 칭호 배지
+function mvpBadge(name){
+  const aw=mvpLatestAward();
+  if(!aw||!name) return '';
+  return mvpAttName(name)===aw.name ? `<div class="mvp-badge">🏆 ${MVP_TITLE}</div>` : '';
+}
+
+// ---------- 투표 창 ----------
+let _mvpDraft=null;
+function mvpOpenVote(sk){
+  const s=mvpSessionByKey(sk); const my=mvpMyAttName();
+  if(!s||!my||s.present[my]!==true) return alert('이 훈련의 투표 대상이 아니에요.');
+  if(Date.now()>=mvpDeadlineTs(sk)) return alert('투표가 마감됐어요.');
+  const cands=mvpPresent(s).filter(n=>n!==my).sort((a,b)=>a.localeCompare(b,'ko'));
+  const prev=mvpMyVote(sk);
+  const best={}, order=[];
+  if(prev&&Array.isArray(prev.best)) prev.best.forEach(b=>{ if(b&&cands.includes(b.to)){ best[b.to]=(b.r||[]).slice(); order.push(b.to); } });
+  const worst=(prev&&prev.worst&&cands.includes(prev.worst.to))?{to:prev.worst.to,r:(prev.worst.r||[]).slice()}:{to:'',r:[]};
+  _mvpDraft={sk, cands, best, order, worst, need:Math.min(MVP_PICKS,cands.length), edit:!!prev};
+  mvpRenderVote();
+}
+function mvpCloseVote(){ const o=document.getElementById('mvpVoteOverlay'); if(o) o.remove(); _mvpDraft=null; }
+function mvpRenderVote(){
+  const D=_mvpDraft; if(!D) return;
+  let ov=document.getElementById('mvpVoteOverlay');
+  if(!ov){
+    ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov';
+    document.body.appendChild(ov);
+  }
+  const keepScroll=(ov.querySelector('.mvp-box')||{}).scrollTop||0;
+  const bR=mvpReasons('best'), wR=mvpReasons('worst');
+  const names=D.cands.map((n,i)=>{
+    const on=D.order.includes(n); const no=on?(D.order.indexOf(n)+1):'';
+    return `<span class="mvp-name${on?' on':''}" onclick="mvpTogglePick(${i})">${on?'<b>'+no+'</b> ':''}${esc(n)}</span>`;
+  }).join('');
+  const picked=D.order.map(n=>{
+    const i=D.cands.indexOf(n);
+    const chips=bR.map((r,ri)=>`<span class="mvp-chip${(D.best[n]||[]).includes(r)?' on':''}" onclick="mvpToggleReason(${i},${ri})">${esc(r)}</span>`).join('');
+    return `<div class="mvp-pick"><div class="mvp-pick-h">⭐ ${esc(n)} <span>— 이유를 1개 이상 눌러주세요</span></div><div class="mvp-chips">${chips}</div></div>`;
+  }).join('');
+  const wOpts=`<option value="-1">이번엔 없어요 (선택 안 함)</option>`+D.cands.map((n,i)=>D.order.includes(n)?'':`<option value="${i}"${D.worst.to===n?' selected':''}>${esc(n)}</option>`).join('');
+  const wChips=D.worst.to?`<div class="mvp-chips">${wR.map((r,ri)=>`<span class="mvp-chip w${D.worst.r.includes(r)?' on':''}" onclick="mvpToggleWorstReason(${ri})">${esc(r)}</span>`).join('')}</div>`:'';
+  ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
+    <div class="mvp-box-h"><span>🏆 ${mvpSessLabel(D.sk)} 베스트 플레이어</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-b">
+      <div class="mvp-step">1. 오늘 빛났던 동료 <b>${D.need}명</b>을 눌러주세요 (${D.order.length}/${D.need})</div>
+      <div class="mvp-names">${names}</div>
+      ${picked}
+      <div class="mvp-step" style="margin-top:14px;">2. ${MVP_WORST_NAME} <span style="font-weight:400;color:#7a8a99;">(선택)</span></div>
+      <div class="mvp-note" style="margin:-4px 0 6px;">받는 사람에게는 '${MVP_GROW_NAME}'로, 다음에 해 볼 행동 문구로 부드럽게 전해져요.</div>
+      <select class="mvp-sel" onchange="mvpSetWorst(this.value)">${wOpts}</select>
+      ${wChips}
+      <div class="mvp-note">🔒 누가 누구를 뽑았는지는 다른 회원에게 보이지 않아요. 결과는 마감(${mvpDeadlineLabel(D.sk)}) 뒤에 이름 없이 모아서 전해져요.</div>
+      <button class="mvp-btn" style="width:100%;margin-top:10px;" onclick="mvpSubmit()">${D.edit?'수정 완료':'투표 완료 (+3점)'}</button>
+      <div class="mvp-note" style="text-align:center;">⏰ 마감 ${mvpDeadlineLabel(D.sk)} · 마감 전까지 수정 가능</div>
+    </div></div>`;
+  ov.onclick=mvpCloseVote;
+  const box=ov.querySelector('.mvp-box'); if(box) box.scrollTop=keepScroll;
+}
+function mvpTogglePick(i){
+  const D=_mvpDraft; if(!D) return; const n=D.cands[i]; if(!n) return;
+  const at=D.order.indexOf(n);
+  if(at>=0){ D.order.splice(at,1); delete D.best[n]; }
+  else{
+    if(D.order.length>=D.need) return alert(D.need+'명까지만 뽑을 수 있어요. 바꾸려면 먼저 한 명을 다시 눌러 빼주세요.');
+    D.order.push(n); D.best[n]=[];
+    if(D.worst.to===n) D.worst={to:'',r:[]};
+  }
+  mvpRenderVote();
+}
+function mvpToggleReason(i,ri){
+  const D=_mvpDraft; if(!D) return; const n=D.cands[i]; const r=mvpReasons('best')[ri]; if(!n||!r||!D.best[n]) return;
+  const a=D.best[n]; const k=a.indexOf(r); if(k>=0) a.splice(k,1); else a.push(r);
+  mvpRenderVote();
+}
+function mvpSetWorst(v){
+  const D=_mvpDraft; if(!D) return; const i=parseInt(v,10);
+  D.worst=(i>=0&&D.cands[i])?{to:D.cands[i],r:[]}:{to:'',r:[]};
+  mvpRenderVote();
+}
+function mvpToggleWorstReason(ri){
+  const D=_mvpDraft; if(!D||!D.worst.to) return; const r=mvpReasons('worst')[ri]; if(!r) return;
+  const k=D.worst.r.indexOf(r); if(k>=0) D.worst.r.splice(k,1); else D.worst.r.push(r);
+  mvpRenderVote();
+}
+function mvpSubmit(){
+  const D=_mvpDraft; if(!D) return;
+  const my=mvpMyAttName(); if(!my||!isMember()) return alert('로그인한 회원만 투표할 수 있어요.');
+  if(Date.now()>=mvpDeadlineTs(D.sk)) return alert('투표가 마감됐어요.');
+  if(D.order.length<D.need) return alert('베스트 플레이어 '+D.need+'명을 모두 골라주세요.');
+  for(const n of D.order){ if(!(D.best[n]||[]).length) return alert(n+' 님을 뽑은 이유를 1개 이상 눌러주세요.'); }
+  if(D.worst.to && !D.worst.r.length) return alert('아쉬워요 이유를 1개 이상 눌러주세요. (없으면 \'이번엔 없어요\'를 골라주세요)');
+  const rec={best:D.order.map(n=>({to:n,r:D.best[n].slice()})), worst:D.worst.to?{to:D.worst.to,r:D.worst.r.slice()}:null, ts:Date.now()};
+  const sk=D.sk;
+  ROOT.child('mvp_votes').child(sk).child(mvpEnc(my)).set(rec).then(()=>{
+    // 첫 투표만 활동점수 +3 (세션당 1번)
+    const got=(DATA.activity_log||[]).some(r=>r&&r.user===me&&r.type==='mvpvote'&&r.sk===sk);
+    if(!got){
+      const arr=(DATA.activity_log||[]).slice();
+      arr.push({user:me,type:'mvpvote',ts:Date.now(),pts:actPoints('mvpvote'),sk:sk});
+      ROOT.child('activity_log').set(arr);
+    }
+    mvpCloseVote();
+    alert(got?'투표를 수정했어요 ✅':'투표 완료! +3점 ✨\n동료에게 따뜻한 칭찬이 전해질 거예요.');
+  }).catch(e=>alert('저장에 실패했어요. 잠시 후 다시 시도해주세요.\n('+(e&&e.message||e)+')'));
+}
+
+// ---------- 내가 받은 칭찬(익명) ----------
+// 내가 받은 피드백(마감된 훈련만). onlySk를 주면 그 훈련만.
+function mvpReceived(name, onlySk){
+  const out={best:0, reasons:{}, tips:{}, monthBest:0, grow:0};
+  const mk=(function(){ const d=new Date(Date.now()+9*3600000); return d.getUTCFullYear()+'-'+(d.getUTCMonth()+1); })();
+  const all=DATA.mvp_votes||{};
+  Object.keys(all).forEach(sk=>{
+    if(onlySk && sk!==onlySk) return;
+    if(!mvpIsClosed(sk)) return; // 마감 전에는 숨김
+    const ss=all[sk]||{};
+    Object.keys(ss).forEach(vk=>{
+      const v=ss[vk]||{};
+      (v.best||[]).forEach(b=>{ if(b&&b.to===name){ out.best++; if(mvpMonthOf(sk)===mk) out.monthBest++; (b.r||[]).forEach(r=>{ out.reasons[r]=(out.reasons[r]||0)+1; }); } });
+      if(v.worst&&v.worst.to===name){ out.grow++; (v.worst.r||[]).forEach(r=>{ const t=mvpTip(r); out.tips[t]=(out.tips[t]||0)+1; }); }
+    });
+  });
+  return out;
+}
+// 투표가 진행 중(마감 전)인 내 훈련이 있는지
+function mvpMyPendingReveal(){
+  const my=mvpMyAttName(); if(!my) return null;
+  const now=Date.now();
+  const s=mvpSessions().filter(s=>{ const sk=mvpSessKey(s); return s.present[my]===true && now>=mvpOpenTs(sk) && now<mvpDeadlineTs(sk); }).pop();
+  return s?mvpSessKey(s):null;
+}
+function mvpFeedbackHtml(R, emptyMsg){
+  const rs=Object.keys(R.reasons).sort((a,b)=>R.reasons[b]-R.reasons[a]);
+  const best=rs.length?rs.map(r=>`<div class="mvp-row"><span>${esc(r)}</span><b>×${R.reasons[r]}</b></div>`).join('')
+    :`<div class="mvp-note" style="text-align:center;padding:10px 0;">${emptyMsg}</div>`;
+  const ts=Object.keys(R.tips).sort((a,b)=>R.tips[b]-R.tips[a]);
+  const grow=ts.length?`<div class="mvp-step" style="margin-top:14px;">${MVP_GROW_NAME}</div>
+      <div class="mvp-note" style="margin:-4px 0 6px;">동료들이 "다음엔 이렇게 해 주면 더 좋겠다"고 남겨 준 이야기예요. 한 번에 하나만 해 봐도 충분해요 💙</div>
+      ${ts.map(t=>`<div class="mvp-grow">🌱 ${esc(t)}</div>`).join('')}`:'';
+  return `<div class="mvp-step">⭐ 동료들이 남긴 칭찬 (이름 없이)</div>${best}${grow}`;
+}
+function mvpOpenMine(){
+  const my=mvpMyAttName(); if(!my) return;
+  const R=mvpReceived(my);
+  const pend=mvpMyPendingReveal();
+  let ov=document.getElementById('mvpVoteOverlay'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov'; ov.onclick=mvpCloseVote;
+  ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
+    <div class="mvp-box-h"><span>💌 내가 받은 피드백</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-b">
+      <div class="mvp-sum"><div><b>${R.best}</b><span>전체 베스트</span></div><div><b>${R.monthBest}</b><span>이번 달</span></div></div>
+      ${mvpBadge(my)}
+      ${pend?`<div class="mvp-box2">⏳ ${mvpSessLabel(pend)} 훈련 피드백은 투표가 끝나는 ${mvpDeadlineLabel(pend)} 뒤에 열려요.</div>`:''}
+      ${mvpFeedbackHtml(R,'아직 받은 칭찬이 없어요. 다음 훈련에서 동료를 먼저 칭찬해 볼까요? 😊')}
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+// 마감 후 '피드백 도착' 알림: 최근 3일 안에 마감된 훈련 중 내가 출석했고 아직 안 본 것
+function mvpNewFeedbackSk(){
+  const my=mvpMyAttName(); if(!my||!isMember()) return null;
+  const now=Date.now();
+  const s=mvpSessions().filter(s=>{
+    const sk=mvpSessKey(s);
+    if(s.present[my]!==true) return false;
+    const dl=mvpDeadlineTs(sk);
+    if(now<dl || now-dl>3*86400000) return false;
+    if(localStorage.getItem('wavefc_mvp_seen_'+sk)) return false;
+    const R=mvpReceived(my,sk);
+    return R.best>0 || R.grow>0;
+  }).pop();
+  return s?mvpSessKey(s):null;
+}
+function mvpOpenSessionFeedback(sk){
+  const my=mvpMyAttName(); if(!my) return;
+  try{ localStorage.setItem('wavefc_mvp_seen_'+sk,'1'); }catch(e){}
+  const R=mvpReceived(my,sk);
+  let ov=document.getElementById('mvpVoteOverlay'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov'; ov.onclick=mvpCloseVote;
+  ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
+    <div class="mvp-box-h"><span>💌 ${mvpSessLabel(sk)} 훈련 피드백</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-b">
+      ${R.best?`<div style="text-align:center;font-weight:800;color:#1a3a5c;margin-bottom:10px;">⭐ 베스트 플레이어로 ${R.best}번 뽑혔어요!</div>`:''}
+      ${mvpFeedbackHtml(R,'이번 훈련에선 받은 칭찬이 없어요. 다음엔 꼭 받을 거예요! 😊')}
+      <button class="mvp-btn" style="width:100%;margin-top:12px;" onclick="mvpCloseVote()">확인</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+
+// ---------- 접속 시 투표 알림 ----------
+let _mvpRemindTry=0;
+function mvpCheckReminder(){
+  try{
+    const open=mvpMyOpenSessions().filter(s=>!mvpMyVote(mvpSessKey(s)));
+    const sk=open.length?mvpSessKey(open[open.length-1]):'';
+    const flag='wavefc_mvp_remind_'+sk;
+    const fbSk=mvpNewFeedbackSk();
+    const fbFlag='wavefc_mvp_fbpop_'+fbSk;
+    const needVote=sk && !sessionStorage.getItem(flag);
+    const needFb=fbSk && !sessionStorage.getItem(fbFlag);
+    if(!needVote && !needFb) return;
+    // 다른 축하/알림 창이 떠 있으면 잠시 뒤 다시 시도
+    if(['top6BonusOverlay','fbNotifyOverlay','lvRewardOverlay','mvpVoteOverlay','luckyOverlay'].some(id=>document.getElementById(id))){
+      if(_mvpRemindTry++<20) setTimeout(mvpCheckReminder,3000);
+      return;
+    }
+    if(!needVote){ // 피드백 도착 알림
+      sessionStorage.setItem(fbFlag,'1');
+      const fov=document.createElement('div'); fov.id='mvpVoteOverlay'; fov.className='mvp-ov';
+      fov.onclick=mvpCloseVote;
+      fov.innerHTML=`<div class="mvp-box" style="max-width:320px;text-align:center;" onclick="event.stopPropagation()">
+        <div class="mvp-box-b" style="padding:22px 18px 18px;">
+          <div style="font-size:44px;line-height:1;margin-bottom:8px;">💌</div>
+          <div style="font-weight:800;color:#1a3a5c;line-height:1.7;">${mvpSessLabel(fbSk)} 훈련에서<br>동료들의 피드백이 도착했어요!</div>
+          <button class="mvp-btn" style="width:100%;margin-top:14px;" onclick="mvpCloseVote();mvpOpenSessionFeedback('${fbSk}')">▶ 열어 보기</button>
+          <div class="mvp-link" style="margin-top:10px;display:inline-block;" onclick="mvpCloseVote()">나중에 볼게요</div>
+        </div></div>`;
+      document.body.appendChild(fov);
+      return;
+    }
+    sessionStorage.setItem(flag,'1');
+    const ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov';
+    ov.onclick=mvpCloseVote;
+    ov.innerHTML=`<div class="mvp-box" style="max-width:320px;text-align:center;" onclick="event.stopPropagation()">
+      <div class="mvp-box-b" style="padding:22px 18px 18px;">
+        <div style="font-size:44px;line-height:1;margin-bottom:8px;">🏆</div>
+        <div style="font-weight:800;color:#1a3a5c;line-height:1.7;">아직 ${mvpSessLabel(sk)} 베스트 플레이어<br>투표를 안 했어요!</div>
+        <div class="mvp-note" style="margin:6px 0 14px;">⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)}) · 투표하면 +3점</div>
+        <button class="mvp-btn" style="width:100%;" onclick="mvpCloseVote();mvpOpenVote('${sk}')">▶ 지금 투표하기</button>
+        <div class="mvp-link" style="margin-top:10px;display:inline-block;" onclick="mvpCloseVote()">나중에 할게요</div>
+      </div></div>`;
+    document.body.appendChild(ov);
+  }catch(e){}
+}
+
+// ---------- 관리자 탭 ----------
+let _mvpAdminSk='', _mvpAdminMonth='';
+function mvpAdminSessionKeys(){
+  const ks=[]; mvpSessions().forEach(s=>{ const k=mvpSessKey(s); if(!ks.includes(k)) ks.push(k); });
+  Object.keys(DATA.mvp_votes||{}).forEach(k=>{ if(!ks.includes(k)) ks.push(k); });
+  const n=k=>{ const p=k.split('-').map(Number); return p[0]*10000+p[1]*100+p[2]; };
+  return ks.sort((a,b)=>n(b)-n(a));
+}
+function mvpCount(votesObj){
+  const best={}, worst={}, bestR={}, worstR={};
+  Object.keys(votesObj).forEach(vk=>{
+    const v=votesObj[vk]||{};
+    (v.best||[]).forEach(b=>{ if(!b) return; best[b.to]=(best[b.to]||0)+1; bestR[b.to]=bestR[b.to]||{}; (b.r||[]).forEach(r=>bestR[b.to][r]=(bestR[b.to][r]||0)+1); });
+    if(v.worst&&v.worst.to){ const t=v.worst.to; worst[t]=(worst[t]||0)+1; worstR[t]=worstR[t]||{}; (v.worst.r||[]).forEach(r=>worstR[t][r]=(worstR[t][r]||0)+1); }
+  });
+  return {best,worst,bestR,worstR};
+}
+function mvpReasonTxt(o){ return Object.keys(o||{}).sort((a,b)=>o[b]-o[a]).map(r=>esc(r)+(o[r]>1?' ×'+o[r]:'')).join(', '); }
+function adminToolsMvpHtml(){
+  const sks=mvpAdminSessionKeys();
+  if(!_mvpAdminSk||!sks.includes(_mvpAdminSk)) _mvpAdminSk=sks[0]||'';
+  const sk=_mvpAdminSk;
+  let h=`<div style="font-size:13px;color:#3a5566;">`;
+  // 1) 훈련별 결과
+  h+=`<div class="mvp-ah">🗳️ 훈련별 투표 결과</div>`;
+  if(!sk){ h+=`<div class="mvp-note">아직 출석부에 훈련이 없어요.</div>`; }
+  else{
+    const opts=sks.slice(0,40).map(k=>`<option value="${k}"${k===sk?' selected':''}>${k.replace(/-/g,'.')}</option>`).join('');
+    h+=`<select class="mvp-sel" onchange="_mvpAdminSk=this.value;adminToolsTab('mvp')">${opts}</select>`;
+    const s=mvpSessionByKey(sk);
+    const vs=mvpVotesOf(sk);
+    const present=s?mvpPresent(s):[];
+    const voters=present.filter(n=>mvpUserKeyOf(n));
+    const doneSet=new Set(Object.keys(vs).map(mvpDec));
+    const notYet=voters.filter(n=>!doneSet.has(n));
+    const now=Date.now(); const closed=now>=mvpDeadlineTs(sk); const notOpen=now<mvpOpenTs(sk);
+    h+=`<div class="mvp-note" style="margin:6px 0;">${notOpen?'⏳ 아직 투표 전 (당일 '+MVP_OPEN_HOUR+'시부터)':closed?'🔒 마감됨':'🟢 투표 중 · 마감 '+mvpDeadlineLabel(sk)+' ('+mvpLeftLabel(sk)+')'}
+      · 투표 <b>${doneSet.size}</b> / 투표권자 ${voters.length}명 (출석 ${present.length}명)</div>`;
+    if(notYet.length){
+      h+=`<div class="mvp-box2">🙋 아직 안 한 사람: <b>${notYet.map(esc).join(', ')}</b>
+        ${closed?'':`<br><button class="ev-xbtn" style="margin-top:6px;" onclick="mvpCopyRemind('${sk}')">📋 카톡 알림 문구 복사</button>`}</div>`;
+    }
+    const noAcc=present.filter(n=>!mvpUserKeyOf(n));
+    if(noAcc.length) h+=`<div class="mvp-note">※ 홈피 계정이 없어 투표는 못 하고 후보로만 나오는 사람: ${noAcc.map(esc).join(', ')}</div>`;
+    const C=mvpCount(vs);
+    const bestRank=Object.keys(C.best).sort((a,b)=>C.best[b]-C.best[a]);
+    h+=`<div class="mvp-sub">⭐ 베스트 득표</div>`;
+    h+= bestRank.length?bestRank.map((n,i)=>`<div class="mvp-row"><span>${i+1}. <b>${esc(n)}</b> <small>${mvpReasonTxt(C.bestR[n])}</small></span><b>${C.best[n]}표</b></div>`).join(''):'<div class="mvp-note">아직 투표가 없어요.</div>';
+    const wRank=Object.keys(C.worst).sort((a,b)=>C.worst[b]-C.worst[a]);
+    if(wRank.length){
+      h+=`<div class="mvp-sub" style="color:#c0392b;">🌱 아쉬워요 (대표님만 보여요 · 받은 사람에겐 성장 포인트로 전달)</div>`;
+      h+=wRank.map(n=>`<div class="mvp-row"><span><b>${esc(n)}</b> <small>${mvpReasonTxt(C.worstR[n])}</small></span><b style="color:#c0392b;">${C.worst[n]}표</b></div>`).join('');
+    }
+    const vks=Object.keys(vs);
+    if(vks.length){
+      h+=`<details style="margin-top:8px;"><summary style="cursor:pointer;font-weight:700;">🔍 누가 누구에게 투표했나 (${vks.length}명)</summary>`;
+      h+=vks.map(vk=>{ const v=vs[vk]||{}; const who=mvpDec(vk);
+        const b=(v.best||[]).map(x=>`⭐ ${esc(x.to)} <small>(${(x.r||[]).map(esc).join(', ')})</small>`).join('<br>');
+        const w=v.worst?`<br><span style="color:#c0392b;">⚠️ ${esc(v.worst.to)} <small>(${(v.worst.r||[]).map(esc).join(', ')})</small></span>`:'';
+        return `<div class="mvp-detail"><b>${esc(who)}</b> →<br>${b}${w}</div>`; }).join('');
+      h+=`</details>`;
+    }
+  }
+  // 2) 이달의 베스트플레이어
+  const months=[]; Object.keys(DATA.mvp_votes||{}).forEach(k=>{ const m=mvpMonthOf(k); if(!months.includes(m)) months.push(m); });
+  const mn=k=>{ const p=k.split('-').map(Number); return p[0]*100+p[1]; };
+  months.sort((a,b)=>mn(b)-mn(a));
+  h+=`<div class="mvp-ah" style="margin-top:18px;">🏆 ${MVP_TITLE} · ☕ 커피 쿠폰</div>`;
+  if(!months.length){ h+=`<div class="mvp-note">투표가 쌓이면 여기에 월별 순위가 나와요.</div>`; }
+  else{
+    if(!_mvpAdminMonth||!months.includes(_mvpAdminMonth)) _mvpAdminMonth=months[0];
+    const mk=_mvpAdminMonth;
+    h+=`<select class="mvp-sel" onchange="_mvpAdminMonth=this.value;adminToolsTab('mvp')">${months.map(m=>`<option value="${m}"${m===mk?' selected':''}>${mvpMonthLabel(m)}</option>`).join('')}</select>`;
+    const merged={}; Object.keys(DATA.mvp_votes||{}).filter(k=>mvpMonthOf(k)===mk).forEach(k=>{ const vs=DATA.mvp_votes[k]||{}; Object.keys(vs).forEach(vk=>{ merged[k+'|'+vk]=vs[vk]; }); });
+    const C=mvpCount(merged);
+    const rank=Object.keys(C.best).sort((a,b)=>C.best[b]-C.best[a]);
+    const aw=(DATA.mvp_awards||{})[mk]||null;
+    if(aw&&aw.name){
+      h+=`<div class="mvp-box2" style="background:#fff8d6;">🏆 확정: <b>${esc(aw.name)}</b>
+        <label style="margin-left:8px;cursor:pointer;"><input type="checkbox" ${aw.coupon?'checked':''} onchange="mvpSetCoupon('${mk}',this.checked)"> ☕ 커피 쿠폰 보냄</label>
+        <span class="mvp-link" style="margin-left:8px;" onclick="mvpClearAward('${mk}')">확정 취소</span></div>`;
+    }
+    h+= rank.length?rank.slice(0,10).map((n,i)=>`<div class="mvp-row"><span>${i+1}. <b>${esc(n)}</b> <small>${mvpReasonTxt(C.bestR[n])}</small></span>
+        <span><b>${C.best[n]}표</b> ${(!aw||aw.name!==n)?`<button class="ev-xbtn" style="padding:2px 8px;" onclick="mvpConfirmAward('${mk}',${i})">확정</button>`:''}</span></div>`).join('')
+      :'<div class="mvp-note">이 달에는 베스트 득표가 없어요.</div>';
+    window._mvpMonthRank=rank;
+  }
+  // 3) 워스트 누적 경고
+  const allC=mvpCount((function(){ const m={}; Object.keys(DATA.mvp_votes||{}).forEach(k=>{ const vs=DATA.mvp_votes[k]||{}; Object.keys(vs).forEach(vk=>{ m[k+'|'+vk]=vs[vk]; }); }); return m; })());
+  const wn=Object.keys(allC.worst).sort((a,b)=>allC.worst[b]-allC.worst[a]);
+  h+=`<div class="mvp-ah" style="margin-top:18px;">⚠️ 아쉬워요 누적 (${MVP_WARN_AT}번마다 경고)</div>`;
+  if(!wn.length) h+=`<div class="mvp-note">아쉬워요 기록이 없어요. 좋은 분위기예요! 🌊</div>`;
+  else h+=wn.map(n=>{
+    const c=allC.worst[n]; const lvl=Math.floor(c/MVP_WARN_AT);
+    const ack=((DATA.mvp_warn||{})[n]||{}).level||0;
+    const need=lvl>ack;
+    return `<div class="mvp-row"${need?' style="background:#fff0ee;"':''}><span><b>${esc(n)}</b> 누적 ${c}번 <small>${mvpReasonTxt(allC.worstR[n])}</small></span>
+      <span>${need?`<b style="color:#c0392b;">⚠️ 경고 ${lvl}차</b> <button class="ev-xbtn" style="padding:2px 8px;" onclick="mvpAckWarn('${esc(n)}',${lvl})">전달함</button>`:(ack?`<small>경고 ${ack}차 전달함</small>`:'')}</span></div>`;
+  }).join('');
+  // 4) 이유 목록 편집
+  h+=`<div class="mvp-ah" style="margin-top:18px;">✏️ 투표 이유 목록 (한 줄에 하나씩)</div>
+    <div class="mvp-sub">⭐ 베스트 이유</div><textarea id="mvpBestReasons" class="mvp-ta">${esc(mvpReasons('best').join('\n'))}</textarea>
+    <div class="mvp-sub">🌱 아쉬워요 이유 <small style="font-weight:400;color:#7a8a99;">— "이유 | 받는 사람에게 보일 성장 포인트" 형식</small></div><textarea id="mvpWorstReasons" class="mvp-ta" style="min-height:150px;">${esc(mvpWorstItems().map(x=>x.r+' | '+(x.tip||'')).join('\n'))}</textarea>
+    <button class="ev-xbtn" style="margin-top:6px;" onclick="mvpSaveReasons()">💾 이유 목록 저장</button>
+    <div class="mvp-note">※ 바꿔도 이미 받은 투표의 이유 글자는 그대로 남아요.</div>`;
+  h+=`</div>`;
+  return h;
+}
+function mvpCopyRemind(sk){
+  const s=mvpSessionByKey(sk); if(!s) return;
+  const done=new Set(Object.keys(mvpVotesOf(sk)).map(mvpDec));
+  const notYet=mvpPresent(s).filter(n=>mvpUserKeyOf(n)&&!done.has(n));
+  const txt='🏆 [WAVE FC] '+mvpSessLabel(sk)+' 베스트 플레이어 투표가 '+mvpDeadlineLabel(sk)+'에 마감돼요!\n'
+    +'아직 안 한 분: '+notYet.join(', ')+'\n함께 뛴 동료 3명에게 칭찬을 남겨주세요 💙 (투표하면 +3점)\n👉 '+MVP_SITE_URL;
+  const fallback=()=>prompt('아래 문구를 길게 눌러 복사해서 단톡방에 붙여 넣어 주세요.',txt);
+  try{ navigator.clipboard.writeText(txt).then(()=>alert('복사했어요! 단톡방에 붙여 넣어 주세요.\n\n'+txt),fallback); }catch(e){ fallback(); }
+}
+function mvpConfirmAward(mk,i){
+  const n=(window._mvpMonthRank||[])[i]; if(!n) return;
+  if(!confirm(mvpMonthLabel(mk)+' '+MVP_TITLE+'를 '+n+' 님으로 확정할까요?\n홈 화면과 활동현황 카드에 칭호가 표시돼요.')) return;
+  ROOT.child('mvp_awards').child(mk).set({name:n, ts:Date.now(), coupon:false}).then(()=>setTimeout(()=>adminToolsTab('mvp'),300));
+}
+function mvpClearAward(mk){
+  if(!confirm(mvpMonthLabel(mk)+' 확정을 취소할까요?')) return;
+  ROOT.child('mvp_awards').child(mk).remove().then(()=>setTimeout(()=>adminToolsTab('mvp'),300));
+}
+function mvpSetCoupon(mk,on){ ROOT.child('mvp_awards').child(mk).child('coupon').set(!!on); }
+function mvpAckWarn(n,lvl){
+  if(!confirm(n+' 님에게 경고 '+lvl+'차를 전달했다고 기록할까요?')) return;
+  ROOT.child('mvp_warn').child(n).set({level:lvl, ts:Date.now()}).then(()=>setTimeout(()=>adminToolsTab('mvp'),300));
+}
+function mvpSaveReasons(){
+  const g=id=>(document.getElementById(id).value||'').split('\n').map(x=>x.trim()).filter(Boolean);
+  const b=g('mvpBestReasons'), w=g('mvpWorstReasons');
+  if(!b.length||!w.length) return alert('이유를 한 개 이상 적어주세요.');
+  const items=w.map(line=>{ const i=line.indexOf('|'); const r=(i>=0?line.slice(0,i):line).trim(); const tip=(i>=0?line.slice(i+1):'').trim(); return {r, tip:tip||MVP_TIP_FALLBACK}; }).filter(x=>x.r);
+  ROOT.child('mvp_settings').set({bestReasons:b, worstItems:items}).then(()=>alert('저장했어요 ✅'));
+}
+(function(){
+  const st=document.createElement('style');
+  st.textContent=`
+  .mvp-home{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fffbe6;padding:10px 12px;margin:0 0 10px;}
+  .mvp-home.done{background:#f2f9f2;}
+  .mvp-home.award{background:#fff4c2;}
+  .mvp-home-t{font-weight:800;color:#1a3a5c;font-size:14px;}
+  .mvp-home-s{font-size:12px;color:#4a6070;margin:4px 0 6px;line-height:1.6;}
+  .mvp-btn{background:#f5c518;color:#1a3a5c;border:2px solid #1a3a5c;box-shadow:2px 2px 0 #1a3a5c;padding:7px 16px;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit;}
+  .mvp-btn.ghost{background:#fff;}
+  .mvp-link{font-size:12px;color:#2176a8;cursor:pointer;text-decoration:underline;}
+  .mvp-ov{position:fixed;inset:0;z-index:99995;background:rgba(20,30,45,.5);display:flex;align-items:flex-start;justify-content:center;padding:30px 10px;overflow-y:auto;}
+  .mvp-box{background:#fff;border:3px solid #1a3a5c;box-shadow:4px 4px 0 #b9cfe0;max-width:440px;width:100%;}
+  .mvp-box-h{background:#1a3a5c;color:#fff;padding:10px 14px;font-weight:800;display:flex;justify-content:space-between;}
+  .mvp-box-b{padding:12px 14px 16px;font-size:13px;color:#2a3d4d;}
+  .mvp-step{font-weight:800;color:#1a3a5c;margin:4px 0 8px;}
+  .mvp-names{display:flex;flex-wrap:wrap;gap:6px;}
+  .mvp-name{border:2px solid #b9cfe0;padding:6px 10px;cursor:pointer;background:#fff;}
+  .mvp-name.on{border-color:#1a3a5c;background:#fff4c2;}
+  .mvp-pick{border-top:1px dashed #b9cfe0;margin-top:10px;padding-top:8px;}
+  .mvp-pick-h{font-weight:800;color:#1a3a5c;margin-bottom:6px;}
+  .mvp-pick-h span{font-weight:400;font-size:11px;color:#7a8a99;}
+  .mvp-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px;}
+  .mvp-chip{border:1px solid #b9cfe0;padding:4px 8px;font-size:12px;cursor:pointer;background:#f7fbfe;}
+  .mvp-chip.on{background:#3aa0d8;color:#fff;border-color:#2176a8;}
+  .mvp-chip.w.on{background:#e07a6a;border-color:#c0392b;}
+  .mvp-sel{width:100%;padding:6px;border:2px solid #b9cfe0;font-family:inherit;font-size:13px;margin:4px 0;}
+  .mvp-note{font-size:11px;color:#7a8a99;margin-top:8px;line-height:1.6;}
+  .mvp-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid #eef3f7;}
+  .mvp-row small{color:#7a8a99;}
+  .mvp-sum{display:flex;gap:8px;margin-bottom:10px;}
+  .mvp-sum div{flex:1;border:2px solid #1a3a5c;text-align:center;padding:8px 0;background:#fffbe6;}
+  .mvp-sum b{display:block;font-size:22px;color:#1a3a5c;}
+  .mvp-sum span{font-size:11px;color:#4a6070;}
+  .mvp-badge{display:inline-block;background:#f5c518;color:#1a3a5c;border:2px solid #1a3a5c;font-size:11px;font-weight:800;padding:2px 6px;margin:4px 0;}
+  .mvp-ah{font-weight:800;color:#1a3a5c;font-size:14px;border-bottom:2px solid #1a3a5c;padding-bottom:4px;margin-bottom:8px;}
+  .mvp-sub{font-weight:700;margin:10px 0 4px;}
+  .mvp-box2{border:1px solid #b9cfe0;background:#f7fbfe;padding:8px;margin:6px 0;}
+  .mvp-detail{border-bottom:1px dashed #dde6ee;padding:6px 0;line-height:1.6;}
+  .mvp-grow{background:#f0f9ef;border-left:4px solid #6bbf59;padding:8px 10px;margin:5px 0;line-height:1.6;}
+  .mvp-ta{width:100%;min-height:110px;border:2px solid #b9cfe0;padding:6px;font-family:inherit;font-size:12px;box-sizing:border-box;}
+  `;
+  document.head.appendChild(st);
+})();
+
+// ===== ⚽ 실력 레벨 (플랩식, 0828_34) =====
+// 단계: 루키 → 비기너1~3 → 아마추어1~5 → 세미프로1~3 → 프로 (숫자 1~12)
+// 시작값: 감독평가 OVR로 1번(skill_seed). 이후 훈련마다 임원이 찍은 기록(skill_lv/{훈련}/{임원키}/{이름}=단계)
+// 보여주는 레벨 = 시작값 포함 '최근 10개 기록'의 평균(반올림). 훈련 기록 10개 이상이면 ✔ 인증.
+const SKILL_STEPS=['비기너 1','비기너 2','비기너 3','아마추어 1','아마추어 2','아마추어 3','아마추어 4','아마추어 5','세미프로 1','세미프로 2','세미프로 3','프로'];
+const SKILL_RECENT=10;
+const SKILL_RATE_DAYS=14; // 훈련 후 며칠 안에 임원이 기록할 수 있는지
+const SKILL_DESC={
+  '비기너':'패스·드리블·볼 컨트롤 같은 기본기를 다지는 단계예요.',
+  '아마추어':'압박이 와도 침착하게 다음 플레이를 이어 가는 힘을 기르는 단계예요.',
+  '세미프로':'패스와 드리블로 압박을 벗어나고, 팀 전체 흐름을 만드는 단계예요.',
+  '프로':'어떤 상황에서도 팀을 이끌어 가는 최상위 단계예요.'
+};
+// OVR → 시작 단계(1~12)
+function skillFromOvr(ovr){
+  const cut=[30,40,50,60,67,73,79,85,90,94,97]; // 이 값 이상이면 다음 단계
+  let s=1; cut.forEach(c=>{ if(ovr>=c) s++; }); return s;
+}
+function skillName(step){ return step>=1&&step<=12?SKILL_STEPS[step-1]:'루키'; }
+function skillGroup(step){ const n=skillName(step); return n.split(' ')[0]; }
+// 출석부 이름 → 스탯 이름 (장윤희 → 장윤ㅎ)
+function skillStatName(attName){
+  for(const k of Object.keys(MVP_NAME_ALIAS)){ if(MVP_NAME_ALIAS[k]===attName) return k; }
+  return attName;
+}
+function skillSeedOf(name){
+  const sd=(DATA.skill_seed||{})[name];
+  if(sd&&sd.step) return sd.step;
+  return 0;
+}
+function skillOvrSeed(name){
+  try{ const st=getStats2(skillStatName(name)); return hasAnyStat2(st)?skillFromOvr(statOVR2(st)):0; }catch(e){ return 0; }
+}
+function skillSkNum(sk){ const p=String(sk).split('-').map(Number); return p[0]*10000+p[1]*100+p[2]; }
+// 한 사람의 기록 목록(오래된 것 → 최근)
+function skillRecords(name){
+  const recs=[];
+  const all=DATA.skill_lv||{};
+  Object.keys(all).sort((a,b)=>skillSkNum(a)-skillSkNum(b)).forEach(sk=>{
+    const byRater=all[sk]||{};
+    Object.keys(byRater).sort().forEach(rk=>{
+      const v=(byRater[rk]||{})[name];
+      const n=parseInt(v,10);
+      if(n>=1&&n<=12) recs.push({sk, rater:rk, step:n});
+    });
+  });
+  return recs;
+}
+function skillLevelOf(name){
+  const recs=skillRecords(name);
+  const seed=skillSeedOf(name)||skillOvrSeed(name);
+  const list=(seed?[{sk:'seed',step:seed}]:[]).concat(recs).slice(-SKILL_RECENT);
+  if(!list.length) return {step:0, name:'루키', count:0, verified:false};
+  const avg=list.reduce((s,r)=>s+r.step,0)/list.length;
+  const step=Math.max(1,Math.min(12,Math.round(avg)));
+  return {step, name:skillName(step), avg, count:recs.length, verified:recs.length>=SKILL_RECENT};
+}
+function skillLabelHtml(L){
+  return `<b>${esc(L.name)}</b>${L.verified?' <span title="훈련 기록 10회 이상" style="color:#2176a8;">✔</span>':''}`;
+}
+// ---------- 회원: 홈 한 줄 + 설명 창 ----------
+function skillHomeLine(){
+  try{
+    if(!isMember()) return '';
+    const my=mvpMyAttName(); if(!my) return '';
+    const L=skillLevelOf(my);
+    return `<div class="skill-line" onclick="skillOpenMine()">⚽ 내 실력 레벨: ${skillLabelHtml(L)} <small>(훈련 기록 ${Math.min(L.count,SKILL_RECENT)}/${SKILL_RECENT}) ›</small></div>`;
+  }catch(e){ return ''; }
+}
+function skillOpenMine(){
+  const my=mvpMyAttName(); if(!my) return;
+  const L=skillLevelOf(my);
+  const ladder=SKILL_STEPS.map((n,i)=>`<span class="skill-step${i+1===L.step?' on':''}">${n}</span>`).join('');
+  let ov=document.getElementById('mvpVoteOverlay'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov'; ov.onclick=mvpCloseVote;
+  ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
+    <div class="mvp-box-h"><span>⚽ 내 실력 레벨</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-b">
+      <div style="text-align:center;font-size:20px;color:#1a3a5c;margin:4px 0 6px;">${skillLabelHtml(L)}</div>
+      <div class="mvp-note" style="text-align:center;margin-top:0;">${esc(SKILL_DESC[skillGroup(L.step)]||'훈련 기록이 쌓이면 레벨이 정해져요.')}</div>
+      <div class="skill-ladder">${ladder}</div>
+      <div class="mvp-note">· 훈련이 끝나면 임원진이 그날 플레이를 보고 레벨을 기록해요.<br>· 최근 ${SKILL_RECENT}번 기록의 평균이 내 레벨이 돼요. 그날 컨디션 하나로 크게 바뀌지 않아요.<br>· 훈련 기록이 ${SKILL_RECENT}번 쌓이면 ✔ 인증 표시가 붙어요.<br>· 무리한 돌파보다 함께 기회를 만들고 공수 모두에 힘을 보태는 플레이를 더 높게 봐요.</div>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+// ---------- 임원: 레벨 기록 ----------
+function skillCanRate(){ return isMember() && (rankOf(me)==='exec' || adminLevel()===1); }
+function skillRaterKey(){ return actMsgKey(me||''); }
+function skillRateSessions(){
+  if(!skillCanRate()) return [];
+  const now=Date.now();
+  return mvpSessions().filter(s=>{
+    const sk=mvpSessKey(s);
+    const start=mvpOpenTs(sk);
+    return now>=start && now-start<SKILL_RATE_DAYS*86400000 && mvpPresent(s).length>0;
+  });
+}
+function skillMyRated(sk){ return !!(((DATA.skill_lv||{})[sk]||{})[skillRaterKey()]); }
+function skillHomeCard(){
+  try{
+    const todo=skillRateSessions().filter(s=>!skillMyRated(mvpSessKey(s)));
+    if(!todo.length) return '';
+    const sk=mvpSessKey(todo[todo.length-1]);
+    return `<div class="mvp-home" style="background:#eef6fd;"><div class="mvp-home-t">📋 ${mvpSessLabel(sk)} 훈련 레벨 기록 <small style="font-weight:400;">(임원)</small></div>
+      <div class="mvp-home-s">오늘 뛴 회원들의 레벨을 찍어 주세요. 바뀐 사람만 고치면 돼요.${todo.length>1?' (밀린 훈련 '+todo.length+'개)':''}</div>
+      <button class="mvp-btn" onclick="skillOpenRate('${sk}')">▶ 기록하기</button></div>`;
+  }catch(e){ return ''; }
+}
+let _skillDraft=null;
+function skillOpenRate(sk){
+  if(!skillCanRate()) return alert('임원만 기록할 수 있어요.');
+  const s=mvpSessionByKey(sk); if(!s) return;
+  const my=mvpMyAttName();
+  const names=mvpPresent(s).filter(n=>n!==my).sort((a,b)=>a.localeCompare(b,'ko'));
+  const prev=((DATA.skill_lv||{})[sk]||{})[skillRaterKey()]||{};
+  const vals={}; names.forEach(n=>{ vals[n]=parseInt(prev[n],10)||skillLevelOf(n).step||1; });
+  _skillDraft={sk, names, vals};
+  const rows=names.map((n,i)=>{
+    const cur=skillLevelOf(n);
+    const opts=SKILL_STEPS.map((nm,si)=>`<option value="${si+1}"${vals[n]===si+1?' selected':''}>${nm}</option>`).join('');
+    return `<div class="mvp-row"><span><b>${esc(n)}</b><br><small>지금 ${esc(cur.name)}</small></span><select class="mvp-sel" style="width:auto;" onchange="_skillDraft.vals[_skillDraft.names[${i}]]=parseInt(this.value,10)">${opts}</select></div>`;
+  }).join('');
+  let ov=document.getElementById('mvpVoteOverlay'); if(ov) ov.remove();
+  ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov'; ov.onclick=mvpCloseVote;
+  ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
+    <div class="mvp-box-h"><span>📋 ${mvpSessLabel(sk)} 레벨 기록</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-b">
+      <div class="mvp-note" style="margin-top:0;">지금 레벨이 미리 골라져 있어요. 오늘 플레이가 달랐던 사람만 바꾸고 저장하세요. (본인은 빠져 있어요)</div>
+      ${rows||'<div class="mvp-note">기록할 사람이 없어요.</div>'}
+      <button class="mvp-btn" style="width:100%;margin-top:10px;" onclick="skillSaveRate()">💾 저장</button>
+    </div></div>`;
+  document.body.appendChild(ov);
+}
+function skillSaveRate(){
+  const D=_skillDraft; if(!D) return;
+  const rec={}; D.names.forEach(n=>{ rec[n]=D.vals[n]; });
+  rec._ts=Date.now();
+  ROOT.child('skill_lv').child(D.sk).child(skillRaterKey()).set(rec).then(()=>{
+    mvpCloseVote(); _skillDraft=null; alert('레벨 기록을 저장했어요 ✅');
+  }).catch(e=>alert('저장에 실패했어요. ('+(e&&e.message||e)+')'));
+}
+// ---------- 관리자: 시작 레벨 저장 + 전체 현황 ----------
+function skillAllNames(){
+  const names=new Set();
+  mvpSessions().forEach(s=>mvpPresent(s).forEach(n=>names.add(n)));
+  Object.keys(DATA.skill_seed||{}).forEach(n=>names.add(n));
+  return Array.from(names);
+}
+// 시작 레벨이 없는 사람만 지금 OVR로 저장(이미 있는 사람은 건드리지 않음). 관리자1이 접속하면 자동 1회.
+function skillAutoSeed(){
+  try{
+    if(adminLevel()!==1 || !isMember()) return;
+    const cur=DATA.skill_seed||{};
+    const add={};
+    skillAllNames().forEach(n=>{ if(cur[n]) return; const st=skillOvrSeed(n); if(st) add[n]={step:st, ts:Date.now(), from:'ovr'}; });
+    if(Object.keys(add).length) ROOT.child('skill_seed').update(add);
+  }catch(e){}
+}
+function adminToolsSkillHtml(){
+  const rows=skillAllNames().map(n=>({n, L:skillLevelOf(n), seed:skillSeedOf(n)})).sort((a,b)=>(b.L.avg||0)-(a.L.avg||0)||a.n.localeCompare(b.n,'ko'));
+  let h=`<div style="font-size:13px;color:#3a5566;">
+    <div class="mvp-ah">⚽ 실력 레벨 현황</div>
+    <div class="mvp-note" style="margin-top:0;">시작 레벨(지금 OVR 기준) + 임원 훈련 기록 중 최근 ${SKILL_RECENT}개 평균 · ✔ = 훈련 기록 ${SKILL_RECENT}회 이상 · 회원은 자기 레벨만 봐요.</div>`;
+  h+=rows.map(r=>`<div class="mvp-row"><span><b>${esc(r.n)}</b> <small>시작 ${esc(r.seed?skillName(r.seed):'없음')} · 기록 ${r.L.count}개${r.L.avg?' · 평균 '+r.L.avg.toFixed(1):''}</small></span><span>${skillLabelHtml(r.L)}</span></div>`).join('');
+  h+=`<div class="mvp-ah" style="margin-top:16px;">📋 훈련별 기록</div>`;
+  const all=DATA.skill_lv||{};
+  const sks=Object.keys(all).sort((a,b)=>skillSkNum(b)-skillSkNum(a)).slice(0,10);
+  h+= sks.length?sks.map(sk=>`<div class="mvp-detail"><b>${sk.replace(/-/g,'.')}</b> — ${Object.keys(all[sk]||{}).map(rk=>{ const u=(DATA.users||{})[rk]; return esc(u&&u.name||rk); }).join(', ')} 기록함</div>`).join('')
+    :'<div class="mvp-note">아직 임원 기록이 없어요. 훈련이 끝나면 임원 홈 화면에 "📋 레벨 기록" 카드가 떠요.</div>';
+  h+=`</div>`;
+  return h;
+}
+(function(){
+  const st=document.createElement('style');
+  st.textContent=`
+  .skill-line{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fff;padding:8px 12px;margin:0 0 10px;font-size:13px;color:#1a3a5c;cursor:pointer;}
+  .skill-line small{color:#7a8a99;}
+  .skill-ladder{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 4px;}
+  .skill-step{font-size:11px;border:1px solid #b9cfe0;padding:3px 6px;color:#7a8a99;}
+  .skill-step.on{background:#f5c518;color:#1a3a5c;border:2px solid #1a3a5c;font-weight:800;}
+  `;
+  document.head.appendChild(st);
+})();
+
 // ===== 🍋 관리자 전용 도구 모달 =====
 function openAdminTools(){
   if(adminLevel()!==1) return alert('관리자1(대표) 모드에서만 사용할 수 있어요.');
@@ -2150,6 +2896,8 @@ function openAdminTools(){
         <button class="at-tab" id="attab_quiz" onclick="adminToolsTab('quiz')">🔹 깜짝퀴즈 등록</button>
         <button class="at-tab" id="attab_stat" onclick="adminToolsTab('stat')">🔹 스탯 관리</button>
         <button class="at-tab" id="attab_eval" onclick="adminToolsTab('eval')">🎖️ 감독 평가</button>
+        <button class="at-tab" id="attab_mvp" onclick="adminToolsTab('mvp')">🏆 베스트 투표</button>
+        <button class="at-tab" id="attab_skill" onclick="adminToolsTab('skill')">⚽ 실력 레벨</button>
       </div>
       <div id="adminToolsBody" style="padding:14px 18px 20px;max-height:64vh;overflow-y:auto;"></div>
     </div>`;
@@ -2160,12 +2908,14 @@ function openAdminTools(){
 function closeAdminTools(){ const ov=document.getElementById('adminToolsOverlay'); if(ov) ov.remove(); }
 function adminToolsTab(tab){
   const body=document.getElementById('adminToolsBody'); if(!body) return;
-  ['bonus','kb','quiz','stat','eval'].forEach(t=>{ const b=document.getElementById('attab_'+t); if(b) b.classList.toggle('on',t===tab); });
+  ['bonus','kb','quiz','stat','eval','mvp','skill'].forEach(t=>{ const b=document.getElementById('attab_'+t); if(b) b.classList.toggle('on',t===tab); });
   if(tab==='bonus') body.innerHTML=adminToolsBonusHtml();
   else if(tab==='kb') body.innerHTML=adminToolsKbHtml();
   else if(tab==='quiz') body.innerHTML=adminToolsQuizHtml();
   else if(tab==='stat') body.innerHTML=adminToolsStatHtml();
   else if(tab==='eval') body.innerHTML=adminToolsEvalHtml();
+  else if(tab==='mvp') body.innerHTML=adminToolsMvpHtml();
+  else if(tab==='skill') body.innerHTML=adminToolsSkillHtml();
   if(tab==='kb') renderKbAdmin();
   if(tab==='quiz') renderQuizAdmin();
   if(tab==='eval') renderEvalEditor();
@@ -2348,7 +3098,8 @@ function renderEvalEditor(){
       <span style="font-size:11px;color:#8aa;">확정 ${histCnt}회</span>
     </div>
     <div id="evalMsg" style="margin-top:8px;"></div>
-    <div style="font-size:11px;color:#8aa;margin-top:8px;line-height:1.6;">※ 확정하면 그 날짜의 총점(OVR)이 기록돼 <b>성장 그래프에 점으로 남아요</b>. 같은 날짜엔 덮어써요.<br>※ '전체 일괄 확정'은 모든 선수의 현재 스탯을 이 날짜로 한 번에 기록해요(훈련 후 정리용).</div>`;
+    <div style="font-size:11px;color:#8aa;margin-top:8px;line-height:1.6;">※ 확정하면 그 날짜의 총점(OVR)이 기록돼 <b>성장 그래프에 점으로 남아요</b>. 같은 날짜엔 덮어써요.<br>※ '전체 일괄 확정'은 모든 선수의 현재 스탯을 이 날짜로 한 번에 기록해요(훈련 후 정리용).</div>
+    ${estBoxHtml()}`;
 }
 // 감독 평가값 저장 (member_stats2에 즉시 반영 = 공식 스탯)
 function evalSaveStat(key,val){
@@ -2402,6 +3153,79 @@ function evalConfirmAll(){
   Promise.all(proms).then(()=>{
     if(msg) msg.innerHTML='<div style="background:#eafaf0;border:1px solid #7fd3a3;color:#1a7d4a;border-radius:7px;padding:8px 12px;font-size:13px;">✅ 전원 확정 완료! <b>'+names.length+'명</b>의 '+date+' 기록이 저장됐어요.</div>';
   }).catch(err=>{ if(msg) msg.innerHTML='<span style="color:#c0392b;font-size:12px;">저장 오류: '+esc(String(err&&err.message||err))+'</span>'; });
+}
+// ===== 추정 주간 성장기록 (2026-03-03~11-17, 출석 기반 · 대표님 검토 완료 v2) =====
+// 값 순서 = SR_KEYS 순서(50개). 넣을 때 OVR은 statOVR2로 계산하고 _est:true 표시.
+const EST_HISTORY={"김나연":{"2026-04-08":[60,73,55,65,50,65,24,63,54,62,49,55,55,68,73,58,78,64,70,70,63,68,65,65,67,45,58,73,61,57,72,68,73,72,70,89,84,78,79,75,47,69,77,66,66,61,47,66,56,57],"2026-04-14":[61,74,56,66,50,66,24,64,54,63,50,56,56,68,74,59,79,65,71,71,64,69,66,66,68,45,59,74,62,58,72,69,73,73,70,89,84,78,79,75,47,70,77,67,67,62,47,66,57,58],"2026-04-21":[61,74,56,67,51,66,25,64,55,63,50,56,56,69,74,59,79,65,71,71,64,69,66,66,68,45,59,74,62,58,73,69,74,74,71,89,85,79,80,76,48,70,78,67,68,62,48,67,57,58],"2026-05-12":[62,75,57,67,51,67,25,65,55,64,50,57,57,69,75,60,80,66,72,72,65,70,67,67,69,46,60,75,63,59,73,70,74,74,71,90,85,79,80,76,48,71,78,68,68,62,48,67,58,59],"2026-05-21":[63,75,58,68,52,68,25,66,55,64,51,58,58,70,75,61,80,66,73,73,65,71,68,67,70,46,60,76,64,59,73,71,75,75,71,90,85,80,80,77,48,71,79,69,69,63,48,67,59,60],"2026-06-02":[64,76,59,69,52,69,25,66,55,65,52,59,59,70,76,61,81,67,74,74,66,72,69,68,71,46,61,77,65,60,74,72,75,76,72,90,86,80,81,77,49,72,79,70,70,64,48,68,59,60],"2026-06-09":[65,76,59,70,53,70,26,67,56,66,52,59,59,71,77,62,81,67,74,75,66,73,69,69,72,46,62,78,66,61,74,73,76,77,72,90,86,81,81,78,49,73,80,70,71,64,49,68,60,61],"2026-06-16":[65,77,60,71,53,70,26,68,56,66,53,60,60,71,77,63,82,68,75,76,67,73,70,69,73,47,62,79,66,61,75,74,76,78,73,91,87,81,81,78,50,73,80,71,72,65,49,69,61,62],"2026-06-23":[66,78,61,72,54,71,26,68,56,67,53,61,61,72,78,63,83,69,76,76,68,74,71,70,73,47,63,79,67,62,75,74,77,79,73,91,87,81,82,78,50,74,80,72,73,65,49,69,61,62],"2026-07-14":[67,78,62,73,54,72,27,69,57,68,54,62,62,72,79,64,83,69,77,77,68,75,72,71,74,47,64,80,68,63,75,75,77,80,73,91,87,82,82,79,50,75,81,73,74,66,50,69,62,63],"2026-07-21":[68,79,62,74,55,73,27,70,57,68,54,62,62,73,79,65,84,70,77,78,69,76,72,71,75,47,64,81,69,63,76,76,78,81,74,91,88,82,82,79,51,75,81,73,75,66,50,70,63,64],"2026-07-28":[68,79,63,74,55,73,27,70,57,69,55,63,63,73,80,65,84,70,78,79,69,76,73,72,76,48,65,82,69,64,76,77,78,81,74,92,88,83,83,80,51,76,82,74,75,67,50,70,63,64],"2026-08-18":[69,80,64,75,56,74,27,71,57,69,55,64,64,74,80,66,85,71,79,80,70,77,74,72,77,48,65,83,70,64,77,78,79,82,75,92,89,83,83,80,52,76,82,75,76,67,50,71,64,65],"2026-08-25":[70,80,64,76,56,75,28,72,58,70,56,64,64,74,81,67,85,71,79,81,70,78,74,73,78,48,66,84,71,65,77,79,79,83,75,92,89,84,83,81,52,77,83,75,77,68,51,71,65,66],"2026-08-27":[70,80,64,76,56,75,28,72,58,70,56,64,64,74,81,67,85,71,79,81,70,78,74,73,78,48,66,84,71,65,77,79,79,83,75,92,89,84,83,81,52,77,83,75,77,68,51,71,65,66],"2026-08-28":[70,80,64,76,56,75,28,72,58,70,56,64,64,74,81,67,85,71,79,81,70,78,74,73,78,48,66,84,71,65,77,79,79,83,75,92,89,84,83,81,52,77,83,75,77,68,51,71,65,66],"2026-09-01":[71,81,65,77,57,76,28,72,58,71,56,65,65,75,82,67,86,72,80,81,71,79,75,74,78,48,67,84,72,66,77,79,80,84,75,92,89,84,84,81,52,78,83,76,78,68,51,71,65,66],"2026-09-08":[71,81,65,77,57,76,28,73,58,71,57,65,65,75,82,68,86,72,80,82,71,79,75,74,79,48,67,85,72,66,78,80,80,84,76,92,90,84,84,81,53,78,83,76,78,69,51,72,66,67],"2026-09-15":[72,82,66,78,57,77,28,73,58,71,57,66,66,75,82,68,87,73,81,82,72,80,76,74,79,49,67,85,73,66,78,80,80,85,76,93,90,85,84,82,53,78,84,77,79,69,51,72,66,67],"2026-09-22":[72,82,67,79,58,77,29,74,59,72,58,67,67,76,83,69,87,73,82,83,72,80,77,75,80,49,68,86,73,67,78,81,81,86,76,93,90,85,84,82,53,79,84,78,80,70,52,72,67,68],"2026-10-13":[73,83,67,80,58,78,29,74,59,73,58,67,67,76,84,69,88,74,82,84,73,81,77,76,81,49,69,87,74,68,78,82,81,87,76,93,90,85,85,82,53,80,84,78,81,70,52,72,67,68],"2026-10-20":[73,83,68,80,58,78,29,75,59,73,58,68,68,76,84,70,88,74,83,84,73,81,78,76,81,49,69,87,74,68,79,82,81,87,77,93,91,86,85,83,54,80,85,79,81,70,52,73,68,69],"2026-10-27":[74,84,68,81,59,79,29,76,59,74,59,68,68,77,85,71,89,75,83,85,74,82,78,77,82,49,70,88,75,69,79,83,82,88,77,93,91,86,85,83,54,81,85,79,82,71,52,73,69,70],"2026-11-03":[75,84,69,82,59,80,30,76,60,74,59,69,69,77,85,71,89,75,84,86,74,83,79,77,83,50,70,89,76,69,79,84,82,89,77,94,91,86,86,83,54,81,85,80,83,71,53,73,69,70],"2026-11-10":[75,85,69,82,60,80,30,76,60,75,60,69,69,78,86,71,90,76,84,86,75,83,79,78,83,50,71,89,76,70,80,84,83,89,78,94,92,87,86,84,55,82,86,80,83,72,53,74,69,70],"2026-11-17":[76,85,70,83,60,81,30,77,60,75,60,70,70,78,86,72,90,76,85,87,75,84,80,78,84,50,71,90,77,70,80,85,83,90,78,94,92,87,86,84,55,82,86,81,84,72,53,74,70,71]},"김리원":{"2026-07-07":[14,17,1,9,9,39,18,12,17,4,9,4,4,8,9,8,17,7,13,21,15,8,18,4,17,4,6,24,27,51,27,34,37,31,13,14,23,5,14,14,4,0,9,0,0,5,0,0,0,0],"2026-07-14":[14,17,1,9,9,40,19,13,18,4,9,4,4,9,9,8,18,7,14,22,16,8,19,4,17,4,6,24,28,51,28,35,37,31,14,14,24,5,14,14,4,0,9,0,0,5,0,0,0,0],"2026-07-28":[14,18,1,9,9,41,19,13,18,4,9,4,4,9,9,8,18,7,14,22,16,8,19,4,18,4,6,25,28,52,28,36,38,32,14,14,24,5,14,14,4,0,9,0,0,5,0,0,0,0],"2026-08-25":[15,18,1,10,10,42,19,14,19,5,10,5,5,9,10,9,19,8,14,22,16,9,19,5,18,5,7,26,29,53,29,37,38,33,14,15,24,5,15,15,5,0,10,0,0,5,0,0,0,0],"2026-08-28":[15,18,1,10,10,42,19,14,19,5,10,5,5,9,10,9,19,8,14,22,16,9,19,5,18,5,7,26,29,53,29,37,38,33,14,15,24,5,15,15,5,0,10,0,0,5,0,0,0,0],"2026-10-13":[15,19,1,10,10,43,19,14,19,5,10,5,5,9,10,9,19,8,14,22,16,9,19,5,19,5,7,27,29,54,29,38,39,34,14,15,24,5,15,15,5,0,10,0,0,5,0,0,0,0],"2026-10-20":[15,19,1,10,10,44,20,15,20,5,10,5,5,10,10,9,20,8,15,23,17,9,20,5,19,5,7,27,30,54,30,39,39,34,15,15,25,5,15,15,5,0,10,0,0,5,0,0,0,0],"2026-11-17":[15,20,1,10,10,45,20,15,20,5,10,5,5,10,10,9,20,8,15,23,17,9,20,5,20,5,7,28,30,55,30,40,40,35,15,15,25,5,15,15,5,0,10,0,0,5,0,0,0,0]},"김민지":{"2026-03-03":[47,78,39,58,29,63,48,40,39,46,37,19,22,72,39,21,36,22,68,55,44,44,34,56,54,70,52,61,85,48,89,80,77,49,50,55,59,53,40,37,39,14,33,15,0,17,0,0,0,0],"2026-03-10":[47,78,39,58,29,63,48,40,39,46,37,19,22,72,39,21,36,22,68,55,44,44,34,56,54,70,52,61,85,48,89,80,77,49,50,55,59,53,40,37,39,14,33,15,0,17,0,0,0,0],"2026-03-17":[47,79,39,59,29,64,49,40,39,46,37,19,22,73,39,21,36,22,69,56,44,44,34,57,55,71,52,62,86,49,90,81,78,49,50,55,59,53,40,37,39,14,33,15,0,17,0,0,0,0],"2026-06-02":[47,79,39,59,29,64,49,40,39,46,37,19,22,73,39,21,36,22,69,56,44,44,34,57,55,71,52,62,86,49,90,81,78,49,50,55,59,53,40,37,39,14,33,15,0,17,0,0,0,0],"2026-06-23":[48,79,40,59,30,64,49,41,40,47,38,20,22,73,40,21,37,22,69,56,45,45,35,57,55,71,53,62,86,49,90,81,78,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0],"2026-07-07":[48,79,40,59,30,64,49,41,40,47,38,20,22,73,40,21,37,22,69,56,45,45,35,57,55,71,53,62,86,49,90,81,78,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0],"2026-07-14":[48,79,40,59,30,64,49,41,40,47,38,20,22,73,40,21,37,22,69,56,45,45,35,57,55,71,53,62,86,49,90,81,78,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0],"2026-08-25":[48,80,40,60,30,65,50,41,40,47,38,20,22,74,40,21,37,22,70,57,45,45,35,58,56,72,53,63,87,50,91,82,79,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0],"2026-11-03":[48,80,40,60,30,65,50,41,40,47,38,20,22,74,40,21,37,22,70,57,45,45,35,58,56,72,53,63,87,50,91,82,79,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0],"2026-11-17":[48,80,40,60,30,65,50,41,40,47,38,20,22,74,40,21,37,22,70,57,45,45,35,58,56,72,53,63,87,50,91,82,79,50,51,56,60,54,41,38,40,15,34,15,0,17,0,0,0,0]},"김서영":{"2026-03-03":[74,82,69,76,49,81,90,82,80,82,81,69,82,85,70,78,76,81,77,74,81,84,88,83,82,90,70,87,77,60,87,77,89,85,70,68,75,79,78,81,81,83,78,83,78,80,90,52,73,81],"2026-03-10":[74,82,69,76,49,81,90,82,80,82,81,69,82,85,70,78,76,81,77,74,81,84,88,83,82,90,70,87,77,60,87,77,89,85,70,68,75,79,78,81,81,83,78,83,78,80,90,52,73,81],"2026-03-17":[74,82,69,76,49,81,90,82,80,82,81,69,82,85,70,78,76,81,77,74,81,84,88,83,82,90,70,87,77,60,87,77,89,85,70,68,75,79,78,81,81,83,78,83,78,80,90,52,73,81],"2026-03-24":[74,82,69,76,49,81,91,82,80,82,81,69,82,85,70,78,76,81,77,74,81,84,88,83,82,90,70,88,77,60,88,77,89,85,70,68,75,79,78,81,81,83,78,83,78,80,90,52,73,81],"2026-03-31":[74,82,69,76,49,81,91,82,80,82,81,69,82,85,70,78,76,81,77,74,81,84,88,83,82,90,70,88,77,60,88,77,89,85,70,68,75,79,78,81,81,83,78,83,78,80,90,52,73,81],"2026-04-07":[75,83,69,77,49,82,91,82,80,82,81,69,82,85,70,79,76,82,77,75,81,85,89,83,82,90,70,88,77,60,88,77,89,86,70,68,75,79,78,81,82,83,79,83,78,81,90,52,74,81],"2026-04-14":[75,83,70,77,49,82,91,83,81,82,81,69,83,86,70,79,77,82,78,75,82,85,89,84,82,91,71,88,77,60,88,78,90,86,71,68,75,79,78,81,82,84,79,83,79,81,91,52,74,82],"2026-04-21":[75,83,70,77,49,82,91,83,81,82,81,69,83,86,70,79,77,82,78,75,82,85,89,84,82,91,71,88,77,60,88,78,90,86,71,68,75,79,78,81,82,84,79,83,79,81,91,52,74,82],"2026-04-28":[75,83,70,77,49,82,91,83,81,82,81,69,83,86,70,79,77,82,78,75,82,85,89,84,82,91,71,88,77,60,88,78,90,86,71,68,75,79,78,81,82,84,79,83,79,81,91,52,74,82],"2026-05-12":[75,83,70,77,49,82,91,83,81,82,81,69,83,86,70,79,77,82,78,75,82,85,89,84,82,91,71,88,77,60,88,78,90,86,71,68,75,79,78,81,82,84,79,83,79,81,91,52,74,82],"2026-05-21":[75,83,70,77,49,82,92,83,81,83,82,70,83,86,71,79,77,82,78,75,82,85,89,84,83,91,71,89,78,61,89,78,90,86,71,69,76,80,79,82,82,84,79,84,79,81,91,53,74,82],"2026-05-26":[75,83,70,77,49,82,92,83,81,83,82,70,83,86,71,79,77,82,78,75,82,85,89,84,83,91,71,89,78,61,89,78,90,86,71,69,76,80,79,82,82,84,79,84,79,81,91,53,74,82],"2026-06-02":[75,83,70,77,49,82,92,83,81,83,82,70,83,86,71,79,77,82,78,75,82,85,89,84,83,91,71,89,78,61,89,78,90,86,71,69,76,80,79,82,82,84,79,84,79,81,91,53,74,82],"2026-06-09":[76,84,70,78,49,83,92,83,81,83,82,70,83,86,71,80,77,83,78,76,82,86,90,84,83,91,71,89,78,61,89,78,90,87,71,69,76,80,79,82,83,84,80,84,79,82,91,53,75,82],"2026-06-16":[76,84,70,78,49,83,92,83,81,83,82,70,83,86,71,80,77,83,78,76,82,86,90,84,83,91,71,89,78,61,89,78,90,87,71,69,76,80,79,82,83,84,80,84,79,82,91,53,75,82],"2026-06-23":[76,84,70,78,49,83,92,83,81,83,82,70,83,86,71,80,77,83,78,76,82,86,90,84,83,91,71,89,78,61,89,78,90,87,71,69,76,80,79,82,83,84,80,84,79,82,91,53,75,82],"2026-06-30":[76,84,70,78,49,83,92,83,81,83,82,70,83,86,71,80,77,83,78,76,82,86,90,84,83,91,71,89,78,61,89,78,90,87,71,69,76,80,79,82,83,84,80,84,79,82,91,53,75,82],"2026-07-07":[76,84,70,78,49,83,92,83,81,83,82,70,83,86,71,80,77,83,78,76,82,86,90,84,83,91,71,89,78,61,89,78,90,87,71,69,76,80,79,82,83,84,80,84,79,82,91,53,75,82],"2026-07-14":[76,84,71,78,50,83,93,84,82,83,82,70,84,87,71,80,78,83,79,76,83,86,90,85,83,92,72,90,78,61,90,79,91,87,72,69,76,80,79,82,83,85,80,84,80,82,92,53,75,83],"2026-07-21":[76,84,71,78,50,83,93,84,82,83,82,70,84,87,71,80,78,83,79,76,83,86,90,85,83,92,72,90,78,61,90,79,91,87,72,69,76,80,79,82,83,85,80,84,80,82,92,53,75,83],"2026-07-28":[76,84,71,78,50,83,93,84,82,83,82,70,84,87,71,80,78,83,79,76,83,86,90,85,83,92,72,90,78,61,90,79,91,87,72,69,76,80,79,82,83,85,80,84,80,82,92,53,75,83],"2026-08-13":[76,84,71,78,50,83,93,84,82,83,82,70,84,87,71,80,78,83,79,76,83,86,90,85,83,92,72,90,78,61,90,79,91,87,72,69,76,80,79,82,83,85,80,84,80,82,92,53,75,83],"2026-08-20":[77,85,71,79,50,84,93,84,82,83,82,70,84,87,71,81,78,84,79,77,83,87,91,85,83,92,72,90,78,61,90,79,91,88,72,69,76,80,79,82,84,85,81,84,80,83,92,53,76,83],"2026-08-25":[77,85,71,79,50,84,93,84,82,83,82,70,84,87,71,81,78,84,79,77,83,87,91,85,83,92,72,90,78,61,90,79,91,88,72,69,76,80,79,82,84,85,81,84,80,83,92,53,76,83],"2026-09-01":[77,85,71,79,50,84,94,84,82,83,82,70,84,87,71,81,78,84,79,77,83,87,91,85,83,92,72,91,78,61,91,79,91,88,72,69,76,80,79,82,84,85,81,84,80,83,92,53,76,83],"2026-09-08":[77,85,71,79,50,84,94,84,82,83,82,70,84,87,71,81,78,84,79,77,83,87,91,85,83,92,72,91,78,61,91,79,91,88,72,69,76,80,79,82,84,85,81,84,80,83,92,53,76,83],"2026-09-15":[77,85,71,79,50,84,94,84,82,84,83,71,84,87,72,81,78,84,79,77,83,87,91,85,84,92,72,91,79,62,91,79,91,88,72,70,77,81,80,83,84,85,81,85,80,83,92,54,76,83],"2026-09-22":[77,85,71,79,50,84,94,84,82,84,83,71,84,87,72,81,78,84,79,77,83,87,91,85,84,92,72,91,79,62,91,79,91,88,72,70,77,81,80,83,84,85,81,85,80,83,92,54,76,83],"2026-09-29":[77,85,71,79,50,84,94,84,82,84,83,71,84,87,72,81,78,84,79,77,83,87,91,85,84,92,72,91,79,62,91,79,91,88,72,70,77,81,80,83,84,85,81,85,80,83,92,54,76,83],"2026-10-06":[77,85,72,79,50,84,94,85,83,84,83,71,85,88,72,81,79,84,80,77,84,87,91,86,84,93,73,91,79,62,91,80,92,88,73,70,77,81,80,83,84,86,81,85,81,83,93,54,76,84],"2026-10-13":[77,85,72,79,50,84,94,85,83,84,83,71,85,88,72,81,79,84,80,77,84,87,91,86,84,93,73,91,79,62,91,80,92,88,73,70,77,81,80,83,84,86,81,85,81,83,93,54,76,84],"2026-10-20":[78,86,72,80,50,85,94,85,83,84,83,71,85,88,72,82,79,85,80,78,84,88,92,86,84,93,73,91,79,62,91,80,92,89,73,70,77,81,80,83,85,86,82,85,81,84,93,54,77,84],"2026-10-27":[78,86,72,80,50,85,95,85,83,84,83,71,85,88,72,82,79,85,80,78,84,88,92,86,84,93,73,92,79,62,92,80,92,89,73,70,77,81,80,83,85,86,82,85,81,84,93,54,77,84],"2026-11-03":[78,86,72,80,50,85,95,85,83,84,83,71,85,88,72,82,79,85,80,78,84,88,92,86,84,93,73,92,79,62,92,80,92,89,73,70,77,81,80,83,85,86,82,85,81,84,93,54,77,84],"2026-11-10":[78,86,72,80,50,85,95,85,83,84,83,71,85,88,72,82,79,85,80,78,84,88,92,86,84,93,73,92,79,62,92,80,92,89,73,70,77,81,80,83,85,86,82,85,81,84,93,54,77,84],"2026-11-17":[78,86,72,80,50,85,95,85,83,84,83,71,85,88,72,82,79,85,80,78,84,88,92,86,84,93,73,92,79,62,92,80,92,89,73,70,77,81,80,83,85,86,82,85,81,84,93,54,77,84]},"김소연":{"2026-03-03":[21,29,53,33,34,51,34,19,19,11,27,31,17,25,27,19,28,8,37,31,27,19,38,8,27,9,17,29,27,54,32,25,24,16,41,9,10,16,9,25,4,0,13,0,0,13,0,0,0,0],"2026-03-10":[22,30,54,34,35,52,35,20,19,11,27,31,17,25,27,19,28,8,38,31,27,19,39,8,28,9,17,29,27,55,32,25,24,16,42,9,10,16,9,25,4,0,13,0,0,13,0,0,0,0],"2026-03-24":[22,30,55,34,35,52,35,20,20,11,27,32,17,26,27,20,29,8,38,32,28,20,39,8,28,9,17,30,27,56,33,26,25,17,42,9,10,16,9,25,4,0,13,0,0,13,0,0,0,0],"2026-04-07":[22,31,56,35,35,53,35,20,20,11,28,32,18,26,28,20,29,8,39,32,28,20,39,8,29,9,18,30,28,56,33,26,25,17,43,9,10,16,9,25,4,0,13,0,0,13,0,0,0,0],"2026-04-14":[23,31,56,35,36,53,36,21,20,12,28,32,18,26,28,20,29,9,39,32,28,20,40,8,29,10,18,30,28,57,33,26,25,17,43,9,10,17,9,26,4,0,14,0,0,14,0,0,0,0],"2026-05-12":[23,31,57,35,36,54,36,21,20,12,28,32,18,27,28,20,30,9,40,32,29,20,40,8,29,10,18,30,28,57,34,27,26,17,43,9,10,17,9,26,4,0,14,0,0,14,0,0,0,0],"2026-06-09":[23,32,57,36,36,54,36,21,20,12,28,32,18,27,28,20,30,9,40,32,29,20,40,8,30,10,18,30,28,58,34,27,26,17,44,9,10,17,9,26,4,0,14,0,0,14,0,0,0,0],"2026-06-23":[24,32,58,36,37,55,37,22,21,12,28,33,18,27,28,21,30,9,40,33,29,21,41,8,30,10,18,31,28,59,34,27,26,18,44,9,10,17,9,26,4,0,14,0,0,14,0,0,0,0],"2026-07-07":[24,32,59,36,37,55,37,22,21,12,28,33,18,27,28,21,30,9,41,33,29,21,41,8,30,10,18,31,28,59,34,27,26,18,44,9,10,17,9,26,4,0,14,0,0,14,0,0,0,0],"2026-07-14":[24,33,59,37,37,56,37,22,21,12,29,33,19,28,29,21,31,9,41,33,30,21,41,9,31,10,19,31,29,60,35,28,27,18,45,10,10,17,10,26,5,0,14,0,0,14,0,0,0,0],"2026-08-18":[24,33,60,37,37,56,37,22,21,12,29,33,19,28,29,21,31,9,42,33,30,21,41,9,31,10,19,31,29,60,35,28,27,18,45,10,10,17,10,26,5,0,14,0,0,14,0,0,0,0],"2026-08-25":[25,33,61,37,38,57,38,23,22,12,29,34,19,28,29,22,31,9,42,34,30,22,42,9,31,10,19,32,29,61,35,28,27,19,45,10,10,17,10,26,5,0,14,0,0,14,0,0,0,0],"2026-09-01":[25,34,61,38,38,57,38,23,22,12,29,34,19,28,29,22,31,9,43,34,30,22,42,9,32,10,19,32,29,62,35,28,27,19,46,10,10,17,10,26,5,0,14,0,0,14,0,0,0,0],"2026-09-15":[25,34,62,38,38,58,38,23,22,12,29,34,19,29,29,22,32,9,43,34,31,22,42,9,32,10,19,32,29,62,36,29,28,19,46,10,10,17,10,26,5,0,14,0,0,14,0,0,0,0],"2026-09-22":[26,35,63,39,39,58,39,24,22,13,29,34,19,29,29,22,32,10,43,34,31,22,43,9,33,11,19,32,29,63,36,29,28,19,47,10,10,18,10,27,5,0,15,0,0,15,0,0,0,0],"2026-10-06":[26,35,63,39,39,59,39,24,22,13,30,34,20,29,30,22,32,10,44,34,31,22,43,9,33,11,20,32,30,63,36,29,28,19,47,10,10,18,10,27,5,0,15,0,0,15,0,0,0,0],"2026-10-20":[26,35,64,39,39,59,39,24,23,13,30,35,20,30,30,23,33,10,44,35,32,23,43,9,33,11,20,33,30,64,37,30,29,20,47,10,10,18,10,27,5,0,15,0,0,15,0,0,0,0],"2026-11-03":[27,36,64,40,40,60,40,25,23,13,30,35,20,30,30,23,33,10,45,35,32,23,44,9,34,11,20,33,30,65,37,30,29,20,48,10,10,18,10,27,5,0,15,0,0,15,0,0,0,0],"2026-11-10":[27,36,65,40,40,60,40,25,23,13,30,35,20,30,30,23,33,10,45,35,32,23,44,9,34,11,20,33,30,65,37,30,29,20,48,10,10,18,10,27,5,0,15,0,0,15,0,0,0,0]},"김시정":{"2026-03-03":[70,76,58,49,39,73,29,60,44,48,57,62,57,72,65,58,75,63,84,59,71,67,65,78,81,34,67,67,77,62,88,84,68,72,56,39,39,47,32,63,43,48,55,41,57,68,39,61,63,86],"2026-03-10":[70,76,58,49,39,73,29,60,44,48,57,62,57,72,65,58,75,63,84,59,71,67,65,78,81,34,67,67,77,62,88,85,68,72,56,39,39,47,32,63,43,48,55,41,57,68,39,61,63,86],"2026-03-24":[71,76,58,49,39,73,29,60,44,48,58,63,58,72,65,58,76,63,84,59,71,68,66,79,81,34,68,68,77,63,89,85,69,72,56,39,39,47,32,63,43,48,55,41,57,69,39,61,63,87],"2026-03-31":[71,77,59,49,39,74,29,61,44,49,58,63,58,73,66,59,76,64,85,59,72,68,66,79,82,34,68,68,78,63,89,85,69,73,57,39,39,47,32,63,44,49,56,42,57,69,39,62,64,87],"2026-07-28":[71,77,59,49,39,74,29,61,44,49,58,63,58,73,66,59,76,64,85,59,72,68,66,79,82,34,68,68,78,63,89,86,69,73,57,39,39,47,32,63,44,49,56,42,57,69,39,62,64,87],"2026-08-13":[72,77,59,50,40,74,30,61,45,49,59,64,59,73,66,59,77,64,85,60,72,69,67,80,82,35,69,69,78,64,90,86,70,73,57,40,40,48,32,64,44,49,56,42,58,70,40,62,64,88],"2026-08-20":[72,77,59,50,40,74,30,61,45,49,59,64,59,73,66,59,77,64,85,60,72,69,67,80,82,35,69,69,78,64,90,87,70,73,57,40,40,48,32,64,44,49,56,42,58,70,40,62,64,88],"2026-10-20":[72,78,60,50,40,75,30,62,45,50,59,64,59,74,67,60,77,65,86,60,73,69,67,80,83,35,69,69,79,64,90,87,70,74,58,40,40,48,32,64,45,50,57,43,58,70,40,63,65,88],"2026-11-03":[73,78,60,50,40,75,30,62,45,50,60,65,60,74,67,60,78,65,86,60,73,70,68,81,83,35,70,70,79,65,91,88,71,74,58,40,40,48,32,64,45,50,57,43,58,71,40,63,65,89],"2026-11-17":[73,78,60,50,40,75,30,62,45,50,60,65,60,74,67,60,78,65,86,60,73,70,68,81,83,35,70,70,79,65,91,88,71,74,58,40,40,48,32,64,45,50,57,43,58,71,40,63,65,89]},"김하경":{"2026-03-03":[35,29,58,29,29,58,19,44,39,43,33,38,31,39,58,54,43,14,33,48,53,36,20,19,34,31,47,34,43,56,33,19,29,61,52,72,62,56,61,39,28,0,41,32,38,41,58,0,0,0],"2026-05-12":[36,29,59,29,29,59,19,44,39,44,34,39,32,39,59,55,44,14,34,48,54,36,20,19,34,32,48,34,44,57,34,19,29,62,53,72,62,56,61,39,29,0,42,32,39,42,59,0,0,0],"2026-05-26":[36,30,59,30,30,59,20,45,40,44,34,39,32,40,59,56,44,15,34,49,54,37,20,20,35,32,48,35,44,57,34,20,30,62,54,73,63,57,62,40,29,0,42,33,39,42,59,0,0,0],"2026-06-09":[36,30,59,30,30,59,20,45,40,44,34,39,32,40,59,56,44,15,34,49,54,37,20,20,35,32,48,35,44,57,34,20,30,62,54,73,63,57,62,40,29,0,42,33,39,42,59,0,0,0],"2026-06-30":[37,30,60,30,30,60,20,45,40,45,35,40,33,40,60,57,45,15,35,49,55,37,20,20,35,33,49,35,45,58,35,20,30,63,55,73,63,57,62,40,30,0,43,33,40,43,60,0,0,0]},"박지예":{"2026-03-03":[83,86,88,78,83,82,90,88,85,95,85,83,80,84,87,83,87,86,80,79,86,88,80,78,90,85,87,85,80,43,77,80,91,58,66,78,81,79,81,85,88,86,91,83,76,91,85,80,64,94],"2026-03-10":[83,86,88,78,83,82,90,88,85,95,85,83,80,84,87,83,87,86,80,79,86,88,80,78,90,85,87,85,80,43,77,80,91,58,66,78,81,79,81,85,88,86,91,83,76,91,85,80,64,94],"2026-03-17":[83,86,88,78,83,82,90,88,85,95,85,83,80,84,87,83,87,86,80,79,86,88,80,78,90,85,87,85,80,43,77,80,91,58,66,78,81,79,81,85,88,86,91,83,76,91,85,80,64,94],"2026-03-24":[83,86,88,78,83,82,90,88,85,95,85,83,80,84,87,83,88,86,80,79,86,88,80,78,90,85,87,85,80,43,77,80,91,58,66,78,81,79,81,85,88,86,91,83,76,91,85,80,64,94],"2026-03-31":[83,86,89,79,83,83,90,88,85,95,85,84,80,85,87,84,88,86,80,79,87,89,80,78,90,86,87,86,80,43,78,81,91,58,66,78,81,79,81,85,88,86,91,84,76,92,86,80,64,94],"2026-04-07":[83,86,89,79,83,83,90,88,85,95,85,84,80,85,87,84,88,86,80,79,87,89,80,78,90,86,87,86,80,43,78,81,91,58,66,78,81,79,81,85,88,86,91,84,76,92,86,80,64,94],"2026-04-14":[83,87,89,79,84,83,91,88,85,95,85,84,81,85,87,84,88,87,81,80,87,89,80,78,91,86,88,86,80,43,78,81,92,58,67,78,81,79,81,85,88,86,92,84,77,92,86,80,64,95],"2026-04-21":[83,87,89,79,84,83,91,88,85,95,85,84,81,85,87,84,88,87,81,80,87,89,80,78,91,86,88,86,80,43,78,81,92,58,67,78,81,79,81,85,88,86,92,84,77,92,86,80,64,95],"2026-04-28":[83,87,89,79,84,83,91,88,85,95,85,84,81,85,87,84,88,87,81,80,87,89,80,78,91,86,88,86,80,43,78,81,92,58,67,78,81,79,81,85,88,86,92,84,77,92,86,80,64,95],"2026-05-12":[84,87,89,79,84,83,91,89,86,96,86,84,81,85,88,84,88,87,81,80,87,89,81,79,91,86,88,86,81,44,78,81,92,59,67,79,82,79,82,86,89,87,92,84,77,92,86,81,65,95],"2026-05-21":[84,87,89,79,84,83,91,89,86,96,86,84,81,85,88,84,89,87,81,80,87,89,81,79,91,86,88,86,81,44,78,81,92,59,67,79,82,79,82,86,89,87,92,84,77,92,86,81,65,95],"2026-05-26":[84,87,89,79,84,83,91,89,86,96,86,84,81,85,88,84,89,87,81,80,87,89,81,79,91,86,88,86,81,44,78,81,92,59,67,79,82,79,82,86,89,87,92,84,77,92,86,81,65,95],"2026-06-02":[84,87,89,79,84,83,91,89,86,96,86,84,81,85,88,84,89,87,81,80,87,89,81,79,91,86,88,86,81,44,78,81,92,59,67,79,82,79,82,86,89,87,92,84,77,92,86,81,65,95],"2026-06-09":[84,87,90,80,84,84,91,89,86,96,86,85,81,86,88,85,89,87,81,80,88,90,81,79,91,87,88,87,81,44,79,82,92,59,67,79,82,79,82,86,89,87,92,85,77,93,87,81,65,95],"2026-06-16":[84,87,90,80,84,84,91,89,86,96,86,85,81,86,88,85,89,87,81,80,88,90,81,79,91,87,88,87,81,44,79,82,92,59,67,79,82,79,82,86,89,87,92,85,77,93,87,81,65,95],"2026-06-23":[84,87,90,80,84,84,91,89,86,96,86,85,81,86,88,85,89,87,81,80,88,90,81,79,91,87,88,87,81,44,79,82,92,59,67,79,82,79,82,86,89,87,92,85,77,93,87,81,65,95],"2026-06-30":[84,87,90,80,84,84,91,89,86,96,86,85,81,86,88,85,89,87,81,80,88,90,81,79,91,87,88,87,81,44,79,82,92,59,67,79,82,79,82,86,89,87,92,85,77,93,87,81,65,95],"2026-07-07":[84,87,90,80,84,84,91,89,86,96,86,85,81,86,88,85,89,87,81,80,88,90,81,79,91,87,88,87,81,44,79,82,92,59,67,79,82,79,82,86,89,87,92,85,77,93,87,81,65,95],"2026-07-14":[84,88,90,80,85,84,92,89,86,96,86,85,82,86,88,85,90,88,82,81,88,90,81,79,92,87,89,87,81,44,79,82,93,59,68,79,82,80,82,86,89,87,93,85,78,93,87,81,65,96],"2026-07-21":[84,88,90,80,85,84,92,89,86,96,86,85,82,86,88,85,90,88,82,81,88,90,81,79,92,87,89,87,81,44,79,82,93,59,68,79,82,80,82,86,89,87,93,85,78,93,87,81,65,96],"2026-07-28":[84,88,90,80,85,84,92,89,86,96,86,85,82,86,88,85,90,88,82,81,88,90,81,79,92,87,89,87,81,44,79,82,93,59,68,79,82,80,82,86,89,87,93,85,78,93,87,81,65,96],"2026-08-13":[84,88,90,80,85,84,92,89,86,96,86,85,82,86,88,85,90,88,82,81,88,90,81,79,92,87,89,87,81,44,79,82,93,59,68,79,82,80,82,86,89,87,93,85,78,93,87,81,65,96],"2026-08-20":[84,88,91,81,85,85,92,89,86,96,86,86,82,87,88,86,90,88,82,81,89,91,81,79,92,88,89,88,81,44,80,83,93,59,68,79,82,80,82,86,89,87,93,86,78,94,88,81,65,96],"2026-08-25":[84,88,91,81,85,85,92,89,86,96,86,86,82,87,88,86,90,88,82,81,89,91,81,79,92,88,89,88,81,44,80,83,93,59,68,79,82,80,82,86,89,87,93,86,78,94,88,81,65,96],"2026-08-28":[84,88,91,81,85,85,92,89,86,96,86,86,82,87,88,86,90,88,82,81,89,91,81,79,92,88,89,88,81,44,80,83,93,59,68,79,82,80,82,86,89,87,93,86,78,94,88,81,65,96],"2026-09-01":[84,88,91,81,85,85,92,89,86,96,86,86,82,87,88,86,91,88,82,81,89,91,81,79,92,88,89,88,81,44,80,83,93,59,68,79,82,80,82,86,89,87,93,86,78,94,88,81,65,96],"2026-09-08":[84,88,91,81,85,85,92,89,86,96,86,86,82,87,88,86,91,88,82,81,89,91,81,79,92,88,89,88,81,44,80,83,93,59,68,79,82,80,82,86,89,87,93,86,78,94,88,81,65,96],"2026-09-15":[85,88,91,81,85,85,92,90,87,97,87,86,82,87,89,86,91,88,82,81,89,91,82,80,92,88,89,88,82,45,80,83,93,60,68,80,83,80,83,87,90,88,93,86,78,94,88,82,66,96],"2026-09-22":[85,88,91,81,85,85,92,90,87,97,87,86,82,87,89,86,91,88,82,81,89,91,82,80,92,88,89,88,82,45,80,83,93,60,68,80,83,80,83,87,90,88,93,86,78,94,88,82,66,96],"2026-09-29":[85,88,91,81,85,85,92,90,87,97,87,86,82,87,89,86,91,88,82,81,89,91,82,80,92,88,89,88,82,45,80,83,93,60,68,80,83,80,83,87,90,88,93,86,78,94,88,82,66,96],"2026-10-06":[85,88,91,81,85,85,92,90,87,97,87,86,82,87,89,86,91,88,82,81,89,91,82,80,92,88,89,88,82,45,80,83,93,60,68,80,83,80,83,87,90,88,93,86,78,94,88,82,66,96],"2026-10-13":[85,89,91,81,86,85,93,90,87,97,87,86,83,87,89,86,91,89,83,82,89,91,82,80,93,88,90,88,82,45,80,83,94,60,69,80,83,80,83,87,90,88,94,86,79,94,88,82,66,97],"2026-10-20":[85,89,92,82,86,86,93,90,87,97,87,87,83,88,89,87,91,89,83,82,90,92,82,80,93,89,90,89,82,45,81,84,94,60,69,80,83,80,83,87,90,88,94,87,79,95,89,82,66,97],"2026-10-27":[85,89,92,82,86,86,93,90,87,97,87,87,83,88,89,87,92,89,83,82,90,92,82,80,93,89,90,89,82,45,81,84,94,60,69,80,83,80,83,87,90,88,94,87,79,95,89,82,66,97],"2026-11-03":[85,89,92,82,86,86,93,90,87,97,87,87,83,88,89,87,92,89,83,82,90,92,82,80,93,89,90,89,82,45,81,84,94,60,69,80,83,80,83,87,90,88,94,87,79,95,89,82,66,97],"2026-11-10":[85,89,92,82,86,86,93,90,87,97,87,87,83,88,89,87,92,89,83,82,90,92,82,80,93,89,90,89,82,45,81,84,94,60,69,80,83,80,83,87,90,88,94,87,79,95,89,82,66,97],"2026-11-17":[85,89,92,82,86,86,93,90,87,97,87,87,83,88,89,87,92,89,83,82,90,92,82,80,93,89,90,89,82,45,81,84,94,60,69,80,83,80,83,87,90,88,94,87,79,95,89,82,66,97]},"안시하":{"2026-03-03":[81,88,77,73,48,88,54,79,71,84,83,81,72,85,81,80,85,87,76,83,84,84,86,77,84,84,81,86,81,29,83,73,91,88,71,80,86,76,83,80,76,83,81,78,78,88,61,85,80,78],"2026-03-10":[81,88,77,73,48,88,54,79,71,84,83,81,72,85,81,80,85,87,76,83,84,84,86,77,84,84,81,86,81,29,83,73,91,88,71,80,86,76,83,80,76,83,81,78,78,88,61,85,80,78],"2026-03-17":[81,88,77,73,48,88,54,79,71,84,83,81,72,85,81,80,85,87,76,83,84,84,86,77,84,84,81,86,81,29,83,73,91,88,71,80,86,76,83,80,76,83,81,78,78,88,61,85,80,78],"2026-03-24":[81,88,77,73,48,88,54,79,71,84,83,81,72,85,81,80,85,87,76,83,84,84,86,77,84,84,81,87,81,29,83,73,91,88,71,80,86,76,83,80,76,83,81,78,78,88,61,85,80,78],"2026-04-07":[81,89,77,73,48,89,54,79,71,84,83,82,72,85,81,80,86,87,76,83,84,84,87,77,84,84,82,87,81,29,83,73,91,88,71,80,86,76,83,80,77,83,82,79,78,89,61,85,81,78],"2026-04-14":[81,89,78,73,48,89,54,79,71,84,83,82,73,86,81,80,86,88,77,83,84,85,87,77,85,84,82,87,81,29,84,73,91,89,72,80,86,76,83,80,77,84,82,79,78,89,62,86,81,79],"2026-04-21":[81,89,78,73,48,89,54,79,71,84,83,82,73,86,81,80,86,88,77,83,84,85,87,77,85,84,82,87,81,29,84,73,91,89,72,80,86,76,83,80,77,84,82,79,78,89,62,86,81,79],"2026-04-28":[82,89,78,74,49,89,54,80,72,85,84,82,73,86,82,81,86,88,77,84,85,85,87,78,85,85,82,87,82,29,84,74,92,89,72,80,86,77,84,81,77,84,82,79,79,89,62,86,81,79],"2026-05-12":[82,89,78,74,49,89,54,80,72,85,84,82,73,86,82,81,86,88,77,84,85,85,87,78,85,85,82,87,82,29,84,74,92,89,72,80,86,77,84,81,77,84,82,79,79,89,62,86,81,79],"2026-05-19":[82,89,78,74,49,89,54,80,72,85,84,82,73,86,82,81,86,88,77,84,85,85,87,78,85,85,82,87,82,29,84,74,92,89,72,80,86,77,84,81,77,84,82,79,79,89,62,86,81,79],"2026-05-26":[82,89,78,74,49,89,54,80,72,85,84,82,73,86,82,81,86,88,77,84,85,85,87,78,85,85,82,88,82,29,84,74,92,89,72,80,86,77,84,81,77,84,82,79,79,89,62,86,81,79],"2026-06-02":[82,89,78,74,49,89,54,80,72,85,84,82,73,86,82,81,86,88,77,84,85,85,87,78,85,85,82,88,82,29,84,74,92,89,72,80,86,77,84,81,77,84,82,79,79,89,62,86,81,79],"2026-06-09":[82,90,78,74,49,90,54,80,72,85,84,83,73,86,82,81,87,88,77,84,85,85,88,78,85,85,83,88,82,29,84,74,92,89,72,80,86,77,84,81,78,84,83,80,79,90,62,86,82,79],"2026-06-16":[82,90,78,74,49,90,54,80,72,85,84,83,73,86,82,81,87,88,77,84,85,85,88,78,85,85,83,88,82,29,84,74,92,89,72,80,86,77,84,81,78,84,83,80,79,90,62,86,82,79],"2026-06-23":[82,90,78,74,49,90,54,80,72,85,84,83,73,86,82,81,87,88,77,84,85,85,88,78,85,85,83,88,82,29,84,74,92,89,72,80,86,77,84,81,78,84,83,80,79,90,62,86,82,79],"2026-06-30":[82,90,78,74,49,90,54,80,72,85,84,83,73,86,82,81,87,88,77,84,85,85,88,78,85,85,83,88,82,29,84,74,92,89,72,80,86,77,84,81,78,84,83,80,79,90,62,86,82,79],"2026-07-07":[82,90,79,74,49,90,55,80,72,85,84,83,74,87,82,81,87,89,78,84,85,86,88,78,86,85,83,89,82,30,85,74,92,90,73,81,87,77,84,81,78,85,83,80,79,90,63,87,82,80],"2026-07-14":[82,90,79,74,49,90,55,80,72,85,84,83,74,87,82,81,87,89,78,84,85,86,88,78,86,85,83,89,82,30,85,74,92,90,73,81,87,77,84,81,78,85,83,80,79,90,63,87,82,80],"2026-07-21":[82,90,79,74,49,90,55,80,72,85,84,83,74,87,82,81,87,89,78,84,85,86,88,78,86,85,83,89,82,30,85,74,92,90,73,81,87,77,84,81,78,85,83,80,79,90,63,87,82,80],"2026-07-28":[82,90,79,74,49,90,55,80,72,85,84,83,74,87,82,81,87,89,78,84,85,86,88,78,86,85,83,89,82,30,85,74,92,90,73,81,87,77,84,81,78,85,83,80,79,90,63,87,82,80],"2026-08-13":[82,91,79,74,49,91,55,80,72,85,84,84,74,87,82,81,88,89,78,84,85,86,89,78,86,85,84,89,82,30,85,74,92,90,73,81,87,77,84,81,79,85,84,81,79,91,63,87,83,80],"2026-08-20":[82,91,79,74,49,91,55,80,72,85,84,84,74,87,82,81,88,89,78,84,85,86,89,78,86,85,84,90,82,30,85,74,92,90,73,81,87,77,84,81,79,85,84,81,79,91,63,87,83,80],"2026-08-25":[82,91,79,74,49,91,55,80,72,85,84,84,74,87,82,81,88,89,78,84,85,86,89,78,86,85,84,90,82,30,85,74,92,90,73,81,87,77,84,81,79,85,84,81,79,91,63,87,83,80],"2026-09-01":[83,91,79,75,50,91,55,81,73,86,85,84,74,87,83,82,88,89,78,85,86,86,89,79,86,86,84,90,83,30,85,75,93,90,73,81,87,78,85,82,79,85,84,81,80,91,63,87,83,80],"2026-09-08":[83,91,79,75,50,91,55,81,73,86,85,84,74,87,83,82,88,89,78,85,86,86,89,79,86,86,84,90,83,30,85,75,93,90,73,81,87,78,85,82,79,85,84,81,80,91,63,87,83,80],"2026-09-15":[83,91,80,75,50,91,55,81,73,86,85,84,75,88,83,82,88,90,79,85,86,87,89,79,87,86,84,90,83,30,86,75,93,91,74,81,87,78,85,82,79,86,84,81,80,91,64,88,83,81],"2026-09-22":[83,91,80,75,50,91,55,81,73,86,85,84,75,88,83,82,88,90,79,85,86,87,89,79,87,86,84,90,83,30,86,75,93,91,74,81,87,78,85,82,79,86,84,81,80,91,64,88,83,81],"2026-10-13":[83,92,80,75,50,92,55,81,73,86,85,85,75,88,83,82,89,90,79,85,86,87,90,79,87,86,85,90,83,30,86,75,93,91,74,81,87,78,85,82,80,86,85,82,80,92,64,88,84,81],"2026-10-20":[83,92,80,75,50,92,55,81,73,86,85,85,75,88,83,82,89,90,79,85,86,87,90,79,87,86,85,91,83,30,86,75,93,91,74,81,87,78,85,82,80,86,85,82,80,92,64,88,84,81],"2026-10-27":[83,92,80,75,50,92,55,81,73,86,85,85,75,88,83,82,89,90,79,85,86,87,90,79,87,86,85,91,83,30,86,75,93,91,74,81,87,78,85,82,80,86,85,82,80,92,64,88,84,81],"2026-11-03":[83,92,80,75,50,92,55,81,73,86,85,85,75,88,83,82,89,90,79,85,86,87,90,79,87,86,85,91,83,30,86,75,93,91,74,81,87,78,85,82,80,86,85,82,80,92,64,88,84,81],"2026-11-17":[83,92,80,75,50,92,55,81,73,86,85,85,75,88,83,82,89,90,79,85,86,87,90,79,87,86,85,91,83,30,86,75,93,91,74,81,87,78,85,82,80,86,85,82,80,92,64,88,84,81]},"안주현":{"2026-08-18":[52,46,62,54,32,56,26,58,42,48,43,35,36,37,33,47,51,43,58,38,41,35,23,40,51,18,32,45,50,34,47,43,49,67,53,14,18,33,23,31,18,9,49,20,12,23,26,51,36,40],"2026-08-25":[52,46,63,54,32,57,26,58,43,48,44,36,37,37,33,47,51,43,58,38,41,36,24,40,52,19,33,45,50,35,48,44,50,67,54,14,18,33,23,31,18,9,50,20,12,24,26,51,36,40],"2026-09-01":[53,47,64,55,33,57,27,59,43,49,44,36,37,38,34,48,52,44,59,39,42,36,24,41,52,19,33,46,51,35,49,44,50,68,54,14,18,34,24,32,19,10,50,21,13,24,27,52,37,41],"2026-09-08":[54,48,65,56,34,58,27,60,43,49,45,36,38,39,34,48,53,45,59,40,43,37,25,42,53,19,34,47,51,36,50,45,51,69,56,14,19,34,24,32,19,10,51,21,13,24,27,52,38,42],"2026-09-15":[55,48,67,57,34,58,27,61,44,50,45,37,38,39,35,49,54,45,60,40,43,37,25,43,53,20,34,48,52,36,51,45,51,70,57,14,19,34,24,32,19,10,51,21,13,25,28,53,38,42],"2026-09-22":[56,49,68,58,35,59,28,62,44,50,46,37,39,40,35,49,55,46,60,41,44,38,26,44,54,20,35,49,52,37,52,46,52,71,58,14,19,34,24,33,20,10,52,22,13,25,28,53,39,43],"2026-09-29":[57,50,69,59,36,60,28,63,45,51,47,38,39,41,36,50,56,47,61,42,45,38,27,45,55,21,36,50,53,37,53,47,53,72,59,15,19,35,25,33,20,11,52,22,14,26,29,54,40,44],"2026-10-06":[58,51,70,60,36,60,28,64,45,52,47,38,40,42,37,51,57,48,62,42,46,39,27,46,55,21,36,51,54,38,54,47,53,73,60,15,19,35,25,33,20,11,53,22,14,26,30,55,40,44],"2026-10-13":[58,52,71,61,37,61,29,64,45,52,48,38,40,43,37,51,58,49,62,43,47,39,28,46,56,21,37,52,54,38,55,48,54,74,61,15,19,35,25,34,21,11,53,23,14,26,30,55,41,45],"2026-10-20":[59,52,72,62,37,61,29,65,46,53,48,39,40,43,38,52,59,49,63,43,47,39,28,47,56,22,37,53,55,38,56,48,54,75,61,15,19,35,25,34,21,11,53,23,14,27,31,56,41,45],"2026-10-27":[60,53,74,62,38,62,29,66,46,53,49,39,41,44,38,52,59,50,63,44,48,40,29,48,57,22,38,53,55,39,57,49,55,75,62,15,20,35,25,34,21,11,54,23,14,27,31,56,42,46],"2026-11-03":[60,54,75,63,39,62,29,66,46,54,49,39,41,45,39,53,60,51,64,45,49,40,29,48,57,22,38,54,56,39,58,49,55,76,63,15,20,36,26,34,21,12,54,23,15,27,32,57,43,47],"2026-11-10":[61,54,76,64,39,63,30,67,47,54,50,40,42,45,39,53,61,51,64,45,49,41,30,49,58,23,39,55,56,40,59,50,56,77,64,15,20,36,26,35,22,12,55,24,15,28,32,57,43,47],"2026-11-17":[62,55,77,65,40,63,30,68,47,55,50,40,42,46,40,54,62,52,65,46,50,41,30,50,58,23,39,56,57,40,60,50,56,78,65,15,20,36,26,35,22,12,55,24,15,28,33,58,44,48]},"엄다정":{"2026-03-03":[52,51,58,41,35,55,27,56,46,54,56,59,55,54,58,63,61,46,45,54,64,49,55,56,62,44,55,40,65,60,53,49,51,44,62,44,58,61,61,66,47,60,52,56,72,61,54,0,0,0],"2026-03-10":[52,52,59,41,35,56,27,57,47,55,57,59,56,55,59,64,62,47,46,55,64,50,56,56,62,44,55,40,65,61,54,49,52,44,62,44,58,61,61,66,48,60,53,56,72,62,54,0,0,0],"2026-03-17":[53,52,59,42,35,56,27,57,47,55,57,60,56,55,59,64,63,47,46,55,65,50,56,57,63,45,56,41,66,61,54,50,52,45,63,45,58,62,61,66,48,61,53,57,73,63,55,0,0,0],"2026-04-07":[53,53,59,42,36,57,27,57,48,56,57,60,57,56,59,65,63,48,47,56,65,51,57,57,63,45,56,41,66,62,54,50,53,45,63,45,58,62,61,67,48,61,53,57,73,63,55,0,0,0],"2026-04-21":[53,53,60,42,36,57,27,58,48,56,58,60,57,56,60,65,64,48,47,56,65,51,57,57,63,45,56,41,66,62,55,50,53,45,63,45,59,62,62,67,49,62,54,58,73,64,56,0,0,0],"2026-04-28":[53,53,60,43,36,58,28,58,48,56,58,61,58,57,60,66,64,48,48,57,65,52,58,57,63,45,56,41,67,63,55,51,53,46,63,45,59,62,62,67,49,62,54,58,74,64,56,0,0,0],"2026-05-12":[54,54,61,43,36,58,28,59,49,57,59,61,59,58,61,67,65,49,48,58,66,53,58,58,64,46,57,42,67,63,56,51,54,46,64,45,59,62,62,67,50,62,55,58,74,65,56,0,0,0],"2026-05-21":[54,55,62,43,36,59,28,59,50,58,59,62,60,58,61,68,66,50,49,59,66,53,59,58,64,46,57,42,68,64,56,51,55,47,64,46,59,63,62,67,51,63,55,59,75,66,57,0,0,0],"2026-05-26":[55,55,62,44,37,60,28,60,50,58,60,62,60,59,62,68,67,50,50,59,67,54,60,58,65,46,57,43,68,65,57,52,55,47,65,46,59,63,62,68,51,64,56,60,75,67,58,0,0,0],"2026-06-02":[55,56,63,44,37,60,28,60,51,59,60,63,61,60,62,69,67,51,50,60,67,55,60,58,65,46,57,43,69,65,57,52,56,48,65,46,59,63,62,68,52,64,56,60,76,68,58,0,0,0],"2026-06-09":[55,56,63,44,37,61,28,61,51,59,61,63,62,60,63,70,68,51,51,61,67,55,61,59,65,47,58,43,69,66,58,52,56,48,65,46,60,63,63,68,52,64,57,60,76,68,58,0,0,0],"2026-06-16":[55,57,63,45,37,61,28,61,52,60,61,63,62,61,63,70,68,52,51,61,67,56,61,59,65,47,58,43,69,66,58,53,57,48,65,46,60,63,63,68,52,65,57,61,76,69,59,0,0,0],"2026-06-23":[56,57,64,45,37,62,28,61,52,60,61,64,63,61,63,71,69,52,52,62,68,56,62,59,66,47,58,44,70,67,58,53,57,49,66,47,60,64,63,68,53,65,57,61,77,70,59,0,0,0],"2026-06-30":[56,58,64,45,37,62,28,62,53,61,62,64,63,62,64,71,70,53,52,62,68,57,62,59,66,47,58,44,70,67,59,53,58,49,66,47,60,64,63,68,53,65,58,61,77,70,59,0,0,0],"2026-07-14":[56,58,65,46,38,63,29,62,53,61,62,64,64,62,64,72,70,53,53,63,68,57,63,60,66,48,59,44,70,68,59,54,58,49,66,47,60,64,63,69,54,66,58,62,77,71,60,0,0,0],"2026-07-21":[56,59,65,46,38,63,29,63,54,62,63,65,64,63,65,72,71,54,53,63,68,58,63,60,66,48,59,44,71,68,60,54,59,50,66,47,60,64,63,69,54,66,59,62,78,72,60,0,0,0],"2026-07-28":[57,59,66,46,38,64,29,63,54,62,63,65,65,63,65,73,71,54,54,64,69,58,64,60,67,48,59,45,71,69,60,54,59,50,67,47,60,64,63,69,55,66,59,62,78,72,60,0,0,0],"2026-08-13":[57,60,67,47,38,65,29,64,55,63,64,66,66,65,66,74,73,55,55,65,69,60,65,61,67,49,60,45,72,70,61,55,60,51,67,48,61,65,64,69,56,67,60,63,79,74,61,0,0,0],"2026-08-18":[58,61,67,47,39,66,29,64,56,64,64,66,67,65,66,75,74,56,56,66,70,60,66,61,68,49,60,46,72,71,61,55,61,51,68,48,61,65,64,70,56,68,60,64,79,74,62,0,0,0],"2026-08-25":[58,61,68,48,39,66,29,65,56,64,65,66,67,66,67,75,74,56,56,66,70,61,66,61,68,49,60,46,72,71,62,56,61,51,68,48,61,65,64,70,57,68,61,64,79,75,62,0,0,0],"2026-09-01":[58,62,68,48,39,66,29,65,57,65,65,67,68,66,67,76,75,57,56,67,70,61,66,61,68,49,60,46,73,71,62,56,62,52,68,49,61,66,64,70,57,68,61,64,80,75,62,0,0,0],"2026-09-15":[58,62,68,48,39,67,29,66,57,65,66,67,69,67,68,77,75,57,57,68,70,62,67,62,68,50,61,46,73,72,63,56,62,52,68,49,61,66,64,70,57,69,62,65,80,76,63,0,0,0],"2026-10-06":[59,63,69,49,39,68,30,66,58,66,66,67,69,68,68,77,76,58,58,68,71,63,68,62,69,50,61,47,73,73,63,57,63,52,69,49,61,66,64,70,58,69,62,65,80,77,63,0,0,0],"2026-10-13":[59,63,69,49,39,68,30,66,58,66,66,68,70,68,68,78,77,58,58,69,71,63,68,62,69,50,61,47,74,73,63,57,63,53,69,49,61,66,64,70,58,70,62,66,81,78,64,0,0,0],"2026-10-20":[59,64,70,49,40,69,30,67,59,67,67,68,70,68,69,78,77,59,59,69,71,63,69,62,69,50,61,47,74,74,64,57,64,53,69,49,62,66,65,71,59,70,63,66,81,78,64,0,0,0],"2026-11-03":[59,64,70,49,40,69,30,67,59,67,67,68,71,69,69,79,78,59,59,70,71,64,69,63,69,51,62,47,74,74,64,57,64,53,69,50,62,67,65,71,59,70,63,66,81,79,64,0,0,0],"2026-11-10":[60,64,70,50,40,69,30,68,59,67,68,69,71,69,70,79,78,59,59,70,72,64,69,63,70,51,62,48,75,74,65,58,64,54,70,50,62,67,65,71,59,71,64,67,82,79,65,0,0,0],"2026-11-17":[60,65,71,50,40,70,30,68,60,68,68,69,72,70,70,80,79,60,60,71,72,65,70,63,70,51,62,48,75,75,65,58,65,54,70,50,62,67,65,71,60,71,64,67,82,80,65,0,0,0]},"이윤지":{"2026-03-03":[54,82,38,44,39,72,29,52,44,44,39,48,53,71,63,37,56,48,58,73,64,70,63,82,54,50,38,65,77,20,85,83,93,92,72,47,60,42,59,52,41,33,49,44,83,35,56,0,0,0],"2026-04-14":[54,82,38,44,39,72,29,52,44,44,39,48,53,71,63,37,56,48,58,73,64,70,63,82,54,50,38,65,77,20,85,83,93,92,72,47,60,42,59,52,41,33,49,44,83,35,56,0,0,0],"2026-04-21":[54,82,38,44,39,72,29,52,44,44,39,48,53,71,63,37,56,48,58,73,64,70,63,82,54,50,38,65,77,20,85,83,93,92,72,47,60,42,59,52,41,33,49,44,83,35,56,0,0,0],"2026-04-28":[54,83,38,44,39,72,29,52,44,44,39,48,53,71,63,37,56,48,58,73,64,70,63,82,54,50,38,65,78,20,86,84,94,93,73,47,60,42,59,52,41,33,49,44,83,35,56,0,0,0],"2026-05-26":[54,83,39,44,39,72,29,53,44,44,39,49,54,72,64,37,57,49,59,74,64,71,64,83,55,51,38,66,78,20,86,84,94,93,73,47,60,42,59,52,41,33,50,44,84,35,57,0,0,0],"2026-06-02":[54,83,39,44,39,72,29,53,44,44,39,49,54,72,64,37,57,49,59,74,64,71,64,83,55,51,38,66,78,20,86,84,94,93,73,47,60,42,59,52,41,33,50,44,84,35,57,0,0,0],"2026-06-09":[54,83,39,44,39,72,29,53,44,44,39,49,54,72,64,37,57,49,59,74,64,71,64,83,55,51,38,66,78,20,86,84,94,93,73,47,60,42,59,52,41,33,50,44,84,35,57,0,0,0],"2026-06-16":[55,84,39,45,40,73,30,53,45,45,40,49,54,72,64,38,57,49,59,74,65,71,64,83,55,51,39,66,79,20,87,85,95,94,74,48,61,43,60,53,42,34,50,45,84,36,57,0,0,0],"2026-07-07":[55,84,39,45,40,73,30,53,45,45,40,49,54,72,64,38,57,49,59,74,65,71,64,83,55,51,39,66,79,20,87,85,95,94,74,48,61,43,60,53,42,34,50,45,84,36,57,0,0,0],"2026-07-21":[55,84,39,45,40,73,30,53,45,45,40,49,54,72,64,38,57,49,59,74,65,71,64,83,55,51,39,66,79,20,87,85,95,94,74,48,61,43,60,53,42,34,50,45,84,36,57,0,0,0],"2026-10-20":[55,84,39,45,40,73,30,53,45,45,40,49,54,72,64,38,57,49,59,74,65,71,64,83,55,51,39,66,79,20,87,85,95,94,74,48,61,43,60,53,42,34,50,45,84,36,57,0,0,0],"2026-10-27":[55,84,40,45,40,73,30,54,45,45,40,50,55,73,65,38,58,50,60,75,65,72,65,84,56,52,39,67,79,20,87,85,95,94,74,48,61,43,60,53,42,34,51,45,85,36,58,0,0,0],"2026-11-03":[55,85,40,45,40,73,30,54,45,45,40,50,55,73,65,38,58,50,60,75,65,72,65,84,56,52,39,67,80,20,88,86,96,95,75,48,61,43,60,53,42,34,51,45,85,36,58,0,0,0],"2026-11-10":[55,85,40,45,40,73,30,54,45,45,40,50,55,73,65,38,58,50,60,75,65,72,65,84,56,52,39,67,80,20,88,86,96,95,75,48,61,43,60,53,42,34,51,45,85,36,58,0,0,0],"2026-11-17":[55,85,40,45,40,73,30,54,45,45,40,50,55,73,65,38,58,50,60,75,65,72,65,84,56,52,39,67,80,20,88,86,96,95,75,48,61,43,60,53,42,34,51,45,85,36,58,0,0,0]},"장예나":{"2026-03-03":[74,79,54,46,36,78,27,67,62,65,58,78,57,80,72,61,66,71,87,57,68,68,68,59,76,51,45,77,75,31,85,80,19,85,73,87,82,70,73,78,61,76,75,65,31,46,57,77,80,39],"2026-03-10":[75,80,55,46,36,78,27,67,62,66,59,78,57,80,73,61,66,72,88,57,68,68,69,59,77,51,45,78,75,31,86,81,19,86,74,87,82,70,73,78,61,76,76,65,31,46,57,78,80,39],"2026-03-24":[75,80,55,46,36,78,27,68,62,66,59,78,58,81,73,61,66,72,88,57,68,69,69,59,77,51,46,78,76,31,86,81,19,86,74,87,82,70,73,78,61,76,76,66,31,46,57,78,80,39],"2026-05-12":[75,80,55,47,37,79,27,68,62,66,59,79,58,81,73,62,67,72,88,57,68,69,69,59,77,52,46,78,76,31,86,81,19,86,74,87,83,71,73,78,62,77,76,66,31,47,57,78,81,39],"2026-05-19":[75,81,55,47,37,79,28,68,63,66,59,79,58,81,73,62,67,72,88,58,69,69,69,60,78,52,46,79,76,31,87,81,19,86,74,88,83,71,73,78,62,77,77,66,31,47,58,78,81,39],"2026-05-26":[76,81,56,47,37,79,28,68,63,67,60,79,58,81,74,62,67,73,89,58,69,69,70,60,78,52,46,79,76,31,87,82,19,87,75,88,83,71,74,79,62,77,77,66,31,47,58,79,81,40],"2026-06-02":[76,81,56,47,37,79,28,69,63,67,60,79,59,82,74,62,67,73,89,58,69,70,70,60,78,52,47,79,77,31,87,82,19,87,75,88,83,71,74,79,62,77,77,67,31,47,58,79,81,40],"2026-06-16":[76,82,56,47,37,79,28,69,63,67,60,79,59,82,74,62,67,73,89,58,69,70,70,60,79,52,47,80,77,31,88,82,19,87,75,88,83,71,74,79,62,77,78,67,31,47,58,79,81,40],"2026-06-23":[76,82,56,48,38,80,28,69,63,68,60,80,59,82,74,63,68,74,89,58,69,70,71,60,79,53,47,80,77,31,88,82,19,88,76,88,84,72,74,79,63,78,78,67,31,48,58,80,82,40],"2026-06-30":[77,82,57,48,38,80,28,69,63,68,61,80,59,82,75,63,68,74,90,58,69,70,71,60,79,53,47,80,77,31,88,83,19,88,76,88,84,72,74,79,63,78,78,67,31,48,58,80,82,40],"2026-07-14":[77,83,57,48,38,80,28,69,63,68,61,80,59,82,75,63,68,74,90,58,69,70,71,60,80,53,47,81,77,31,89,83,19,88,76,88,84,72,74,79,63,78,79,67,31,48,58,80,82,40],"2026-07-28":[77,83,57,48,38,80,29,70,64,69,61,80,60,83,75,63,68,75,90,59,70,71,72,61,80,53,48,81,78,32,89,83,20,89,77,89,84,72,74,79,63,78,79,68,32,48,59,81,82,40],"2026-08-13":[78,84,58,48,38,80,29,70,64,69,62,80,60,83,76,63,68,75,91,59,70,71,72,61,81,53,48,82,78,32,90,84,20,89,77,89,84,72,74,79,63,78,80,68,32,48,59,81,82,40],"2026-08-20":[78,85,58,49,39,81,29,70,64,70,62,81,60,83,76,64,69,76,91,59,70,71,73,61,82,54,48,83,78,32,91,84,20,90,78,89,85,73,74,79,64,79,81,68,32,49,59,82,83,40],"2026-08-25":[78,85,58,49,39,81,29,71,64,70,62,81,61,84,76,64,69,76,91,59,70,72,73,61,82,54,49,83,79,32,91,84,20,90,78,89,85,73,74,79,64,79,81,69,32,49,59,82,83,40],"2026-09-01":[79,85,59,49,39,81,29,71,64,70,63,81,61,84,77,64,69,76,92,59,70,72,73,61,82,54,49,83,79,32,91,85,20,90,78,89,85,73,75,80,64,79,81,69,32,49,59,82,83,41],"2026-09-08":[79,85,59,49,39,81,29,71,64,71,63,81,61,84,77,64,69,77,92,59,70,72,74,61,82,54,49,83,79,32,91,85,20,91,79,89,85,73,75,80,64,79,81,69,32,49,59,83,83,41],"2026-10-13":[79,86,59,49,39,81,30,71,65,71,63,81,61,84,77,64,69,77,92,60,71,72,74,62,83,54,49,84,79,32,92,85,20,91,79,90,85,73,75,80,64,79,82,69,32,49,60,83,83,41],"2026-10-20":[79,86,59,50,40,82,30,71,65,71,63,82,61,84,77,65,70,77,92,60,71,72,74,62,83,55,49,84,79,32,92,85,20,91,79,90,86,74,75,80,65,80,82,69,32,50,60,83,84,41],"2026-10-27":[80,86,60,50,40,82,30,72,65,71,64,82,62,85,78,65,70,77,93,60,71,73,74,62,83,55,50,84,80,32,92,86,20,91,79,90,86,74,75,80,65,80,82,70,32,50,60,83,84,41],"2026-11-10":[80,87,60,50,40,82,30,72,65,72,64,82,62,85,78,65,70,78,93,60,71,73,75,62,84,55,50,85,80,32,93,86,20,92,80,90,86,74,75,80,65,80,83,70,32,50,60,84,84,41],"2026-11-17":[80,87,60,50,40,82,30,72,65,72,64,82,62,85,78,65,70,78,93,60,71,73,75,62,84,55,50,85,80,32,93,86,20,92,80,90,86,74,75,80,65,80,83,70,32,50,60,84,84,41]},"장윤ㅎ":{"2026-03-03":[77,81,86,78,49,87,29,85,78,86,72,68,72,83,69,80,83,88,79,71,83,82,84,87,80,87,77,85,77,60,77,75,77,74,65,91,90,89,85,84,75,81,85,86,80,82,63,79,83,60],"2026-03-17":[77,81,86,78,49,87,29,85,78,86,72,68,72,83,69,80,83,88,79,71,83,82,84,87,80,87,77,85,77,60,77,75,77,74,65,91,90,89,85,84,75,81,85,86,80,82,63,79,83,60],"2026-03-24":[77,81,86,78,49,87,29,85,78,86,72,68,72,83,69,80,83,88,79,71,83,82,84,87,80,87,77,85,77,60,77,75,77,74,65,91,90,89,85,84,75,81,85,86,80,82,63,79,83,60],"2026-03-31":[77,81,86,78,49,87,29,85,78,86,72,68,72,83,69,80,83,88,79,71,84,82,84,87,80,87,77,85,78,60,78,75,77,74,65,91,90,89,85,84,75,82,85,86,80,83,63,79,83,60],"2026-04-07":[78,81,87,78,49,87,29,86,78,86,73,69,73,84,69,81,84,88,80,71,84,83,85,87,80,88,78,86,78,60,78,76,78,74,65,91,90,89,85,84,76,82,86,86,81,83,63,80,83,60],"2026-04-21":[78,81,87,78,49,87,29,86,78,86,73,69,73,84,69,81,84,88,80,71,84,83,85,87,80,88,78,86,78,60,78,76,78,74,65,91,90,89,85,84,76,82,86,86,81,83,63,80,83,60],"2026-04-28":[78,81,87,78,49,87,29,86,78,86,73,69,73,84,69,81,84,88,80,71,84,83,85,87,80,88,78,86,78,60,78,76,78,74,65,91,90,89,85,84,76,82,86,86,81,83,63,80,83,60],"2026-05-12":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,84,83,85,88,81,88,78,86,78,61,78,76,78,75,66,92,91,90,86,84,76,82,86,87,81,83,64,80,84,61],"2026-05-21":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,84,83,85,88,81,88,78,86,78,61,78,76,78,75,66,92,91,90,86,84,76,82,86,87,81,83,64,80,84,61],"2026-05-26":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,84,83,85,88,81,88,78,86,78,61,78,76,78,75,66,92,91,90,86,84,76,82,86,87,81,83,64,80,84,61],"2026-06-09":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,85,83,85,88,81,88,78,86,79,61,79,76,78,75,66,92,91,90,86,84,76,83,86,87,81,84,64,80,84,61],"2026-06-16":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,85,83,85,88,81,88,78,86,79,61,79,76,78,75,66,92,91,90,86,84,76,83,86,87,81,84,64,80,84,61],"2026-06-23":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,85,83,85,88,81,88,78,86,79,61,79,76,78,75,66,92,91,90,86,84,76,83,86,87,81,84,64,80,84,61],"2026-06-30":[78,82,87,79,49,88,29,86,79,87,73,69,73,84,70,81,84,89,80,72,85,83,85,88,81,88,78,86,79,61,79,76,78,75,66,92,91,90,86,84,76,83,86,87,81,84,64,80,84,61],"2026-07-07":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,85,84,86,88,81,89,79,87,79,61,79,77,79,75,66,92,91,90,86,85,77,83,87,87,82,84,64,81,84,61],"2026-07-14":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,85,84,86,88,81,89,79,87,79,61,79,77,79,75,66,92,91,90,86,85,77,83,87,87,82,84,64,81,84,61],"2026-07-28":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,85,84,86,88,81,89,79,87,79,61,79,77,79,75,66,92,91,90,86,85,77,83,87,87,82,84,64,81,84,61],"2026-08-11":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,86,84,86,88,81,89,79,87,80,61,80,77,79,75,66,92,91,90,86,85,77,84,87,87,82,85,64,81,84,61],"2026-08-20":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,86,84,86,88,81,89,79,87,80,61,80,77,79,75,66,92,91,90,86,85,77,84,87,87,82,85,64,81,84,61],"2026-08-25":[79,82,88,79,50,88,30,87,79,87,74,70,74,85,70,82,85,89,81,72,86,84,86,88,81,89,79,87,80,61,80,77,79,75,66,92,91,90,86,85,77,84,87,87,82,85,64,81,84,61],"2026-09-01":[79,83,88,80,50,89,30,87,80,88,74,70,74,85,71,82,85,90,81,73,86,84,86,89,82,89,79,87,80,62,80,77,79,76,67,93,92,91,87,85,77,84,87,88,82,85,65,81,85,62],"2026-09-29":[79,83,88,80,50,89,30,87,80,88,74,70,74,85,71,82,85,90,81,73,86,84,86,89,82,89,79,87,80,62,80,77,79,76,67,93,92,91,87,85,77,84,87,88,82,85,65,81,85,62],"2026-10-06":[79,83,88,80,50,89,30,87,80,88,74,70,74,85,71,82,85,90,81,73,86,84,86,89,82,89,79,87,80,62,80,77,79,76,67,93,92,91,87,85,77,84,87,88,82,85,65,81,85,62],"2026-10-13":[80,83,89,80,50,89,30,88,80,88,75,71,75,86,71,83,86,90,82,73,86,85,87,89,82,90,80,88,80,62,80,78,80,76,67,93,92,91,87,85,78,84,88,88,83,85,65,82,85,62],"2026-10-20":[80,83,89,80,50,89,30,88,80,88,75,71,75,86,71,83,86,90,82,73,87,85,87,89,82,90,80,88,81,62,81,78,80,76,67,93,92,91,87,85,78,85,88,88,83,86,65,82,85,62],"2026-11-03":[80,83,89,80,50,89,30,88,80,88,75,71,75,86,71,83,86,90,82,73,87,85,87,89,82,90,80,88,81,62,81,78,80,76,67,93,92,91,87,85,78,85,88,88,83,86,65,82,85,62],"2026-11-10":[80,83,89,80,50,89,30,88,80,88,75,71,75,86,71,83,86,90,82,73,87,85,87,89,82,90,80,88,81,62,81,78,80,76,67,93,92,91,87,85,78,85,88,88,83,86,65,82,85,62],"2026-11-17":[80,83,89,80,50,89,30,88,80,88,75,71,75,86,71,83,86,90,82,73,87,85,87,89,82,90,80,88,81,62,81,78,80,76,67,93,92,91,87,85,78,85,88,88,83,86,65,82,85,62]},"장하현":{"2026-03-03":[11,8,5,3,3,20,2,9,5,7,6,5,7,4,3,4,14,3,23,2,14,2,11,3,1,4,5,1,1,21,22,23,20,13,21,6,12,11,4,17,2,0,7,0,7,10,0,0,0,0],"2026-07-07":[12,9,5,3,3,21,2,10,5,7,6,5,8,4,3,5,15,3,24,2,15,2,12,4,2,4,6,3,3,24,24,24,21,14,23,6,12,11,4,18,2,0,8,0,7,11,0,0,0,0],"2026-07-14":[12,9,6,3,3,22,2,10,6,7,7,6,8,4,3,5,16,3,26,2,15,2,13,4,3,5,6,5,5,27,26,26,22,15,24,6,12,11,4,18,2,0,8,0,7,12,0,0,0,0],"2026-07-21":[12,10,6,3,3,22,2,11,6,8,7,6,9,5,3,5,17,3,27,3,15,2,14,5,4,5,7,7,7,30,27,27,23,16,25,6,13,11,4,19,3,0,8,0,8,13,0,0,0,0],"2026-07-28":[13,10,7,4,4,23,2,12,7,8,7,7,9,5,4,6,18,4,28,3,16,2,15,5,5,5,7,8,10,33,29,28,25,17,27,7,13,12,5,19,3,0,9,0,8,13,0,0,0,0],"2026-08-13":[13,11,7,4,4,24,2,12,7,8,7,7,10,5,4,6,18,4,29,3,16,2,16,6,6,5,8,10,11,35,31,29,26,17,28,7,13,12,5,20,3,0,9,0,8,14,0,0,0,0],"2026-08-18":[14,11,7,4,4,25,2,13,7,8,8,7,11,5,4,7,20,4,31,3,17,2,17,6,7,6,9,12,14,39,33,31,27,19,30,7,13,12,5,20,3,0,10,0,8,15,0,0,0,0],"2026-08-25":[14,12,8,4,4,26,3,14,8,9,8,8,11,6,4,7,21,4,32,4,17,3,19,7,9,6,9,14,17,42,35,32,28,20,32,7,14,12,5,21,4,0,10,0,9,16,0,0,0,0],"2026-09-01":[15,12,8,4,4,26,3,15,8,9,9,8,12,6,4,8,22,4,34,4,18,3,20,7,10,7,10,16,19,45,36,34,29,21,33,7,14,12,5,21,4,0,11,0,9,17,0,0,0,0],"2026-09-08":[15,13,9,4,4,27,3,15,9,9,9,9,13,6,4,8,23,4,35,4,18,3,21,8,11,7,11,18,21,48,38,35,31,22,34,7,14,12,5,22,4,0,11,0,9,18,0,0,0,0],"2026-10-06":[16,13,9,5,5,28,3,16,9,9,9,9,13,6,5,9,23,5,36,4,19,3,22,8,12,7,11,20,23,51,40,36,32,22,36,8,14,13,6,22,4,0,12,0,9,19,0,0,0,0],"2026-10-27":[16,14,9,5,5,29,3,17,9,10,9,9,14,7,5,9,24,5,38,5,19,3,23,9,13,7,12,22,25,54,42,38,33,23,37,8,15,13,6,23,5,0,12,0,10,19,0,0,0,0],"2026-11-03":[17,15,10,5,5,29,3,17,10,10,10,10,14,7,5,10,25,5,39,5,20,3,24,10,14,8,12,23,27,56,43,39,34,24,39,8,15,13,6,24,5,0,13,0,10,20,0,0,0,0],"2026-11-10":[17,15,10,5,5,30,3,18,10,10,10,10,15,7,5,10,26,5,40,5,20,3,25,10,15,8,13,25,29,59,45,40,35,25,40,8,15,13,6,24,5,0,13,0,10,21,0,0,0,0]},"조안나":{"2026-03-03":[23,27,27,9,18,27,9,35,19,33,55,37,27,19,9,37,39,32,27,42,46,18,38,57,34,67,52,44,28,66,67,55,43,61,37,7,13,8,17,32,30,29,45,24,28,35,38,40,20,41],"2026-03-10":[23,27,27,9,18,27,9,35,19,33,55,37,27,19,9,37,39,32,27,42,46,18,38,57,34,67,52,44,28,66,67,55,43,61,37,7,13,8,17,32,30,29,45,24,28,35,38,40,20,41],"2026-03-17":[23,27,27,9,18,27,9,35,19,33,56,37,27,19,9,37,39,32,27,42,46,18,38,57,34,68,52,44,28,67,68,56,43,61,37,7,13,8,17,32,30,29,45,24,28,35,38,40,20,41],"2026-03-31":[23,27,27,9,18,27,9,35,19,33,56,37,27,19,9,37,39,32,27,42,47,18,38,57,34,68,52,44,28,67,68,56,44,62,38,7,13,8,17,32,30,29,45,24,28,35,39,40,20,41],"2026-04-07":[23,27,27,9,18,27,9,35,19,33,56,37,27,19,9,37,39,32,27,42,47,18,38,57,34,68,52,44,28,67,68,56,44,62,38,7,13,8,17,32,30,29,45,24,28,35,39,40,20,41],"2026-04-14":[23,27,28,9,18,28,9,35,19,33,56,38,28,19,9,37,40,33,28,43,47,18,38,58,35,68,53,44,28,67,68,56,44,62,38,7,13,8,17,32,30,29,45,24,28,36,39,40,20,41],"2026-04-21":[23,27,28,9,18,28,9,35,19,33,56,38,28,19,9,37,40,33,28,43,47,18,38,58,35,68,53,44,28,67,68,56,44,62,38,7,13,8,17,32,30,29,45,24,28,36,39,40,20,41],"2026-04-28":[24,27,28,9,19,28,9,36,19,34,56,38,28,19,9,38,40,33,28,43,47,19,39,58,35,69,53,45,29,68,68,56,44,62,38,7,13,8,17,32,31,30,46,24,29,36,39,41,21,42],"2026-05-21":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,47,19,39,58,35,69,53,45,29,68,69,57,44,62,38,7,13,8,17,32,31,30,46,24,29,36,39,41,21,42],"2026-05-26":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,47,19,39,58,35,69,53,45,29,68,69,57,44,62,38,7,13,8,17,32,31,30,46,24,29,36,39,41,21,42],"2026-06-09":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,48,19,39,58,35,69,53,45,29,68,69,57,45,63,39,7,13,8,17,32,31,30,46,24,29,36,40,41,21,42],"2026-06-16":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,48,19,39,58,35,69,53,45,29,68,69,57,45,63,39,7,13,8,17,32,31,30,46,24,29,36,40,41,21,42],"2026-06-23":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,48,19,39,58,35,70,53,45,29,69,69,57,45,63,39,7,13,8,17,32,31,30,46,24,29,36,40,41,21,42],"2026-06-30":[24,27,28,9,19,28,9,36,19,34,57,38,28,19,9,38,40,33,28,43,48,19,39,58,35,70,53,45,29,69,69,57,45,63,39,7,13,8,17,32,31,30,46,24,29,36,40,41,21,42],"2026-07-07":[24,28,29,10,19,29,10,36,20,34,58,39,29,20,10,38,41,34,29,44,48,19,39,59,36,70,54,45,29,69,70,58,45,63,39,7,13,8,18,33,31,30,46,25,29,37,40,41,21,42],"2026-07-14":[24,28,29,10,19,29,10,36,20,34,58,39,29,20,10,38,41,34,29,44,48,19,39,59,36,70,54,45,29,69,70,58,45,63,39,7,13,8,18,33,31,30,46,25,29,37,40,41,21,42],"2026-07-21":[24,28,29,10,19,29,10,36,20,34,58,39,29,20,10,38,41,34,29,44,48,19,39,59,36,71,54,45,29,70,70,58,45,63,39,7,13,8,18,33,31,30,46,25,29,37,40,41,21,42],"2026-07-28":[24,28,29,10,19,29,10,36,20,34,58,39,29,20,10,38,41,34,29,44,48,19,39,59,36,71,54,45,29,70,70,58,45,63,39,7,13,8,18,33,31,30,46,25,29,37,40,41,21,42],"2026-08-13":[24,28,29,10,19,29,10,36,20,34,58,39,29,20,10,38,41,34,29,44,49,19,39,59,36,71,54,45,29,70,70,58,46,64,40,7,13,8,18,33,31,30,46,25,29,37,41,41,21,42],"2026-08-20":[24,28,29,10,19,29,10,36,20,34,59,39,29,20,10,38,41,34,29,44,49,19,39,59,36,71,54,45,29,70,71,59,46,64,40,7,13,8,18,33,31,30,46,25,29,37,41,41,21,42],"2026-08-25":[25,28,29,10,20,29,10,37,20,35,59,39,29,20,10,39,41,34,29,44,49,20,40,59,36,72,54,46,30,71,71,59,46,64,40,7,13,8,18,33,32,31,47,25,30,37,41,42,22,43],"2026-09-01":[25,28,29,10,20,29,10,37,20,35,59,39,29,20,10,39,41,34,29,44,49,20,40,59,36,72,54,46,30,71,71,59,46,64,40,7,13,8,18,33,32,31,47,25,30,37,41,42,22,43],"2026-09-08":[25,28,30,10,20,30,10,37,20,35,59,40,30,20,10,39,42,35,30,45,49,20,40,60,37,72,55,46,30,71,71,59,46,64,40,7,13,8,18,33,32,31,47,25,30,38,41,42,22,43],"2026-09-15":[25,28,30,10,20,30,10,37,20,35,59,40,30,20,10,39,42,35,30,45,50,20,40,60,37,72,55,46,30,71,71,59,47,65,41,7,13,8,18,33,32,31,47,25,30,38,42,42,22,43],"2026-11-03":[25,28,30,10,20,30,10,37,20,35,60,40,30,20,10,39,42,35,30,45,50,20,40,60,37,73,55,46,30,72,72,60,47,65,41,7,13,8,18,33,32,31,47,25,30,38,42,42,22,43],"2026-11-10":[25,28,30,10,20,30,10,37,20,35,60,40,30,20,10,39,42,35,30,45,50,20,40,60,37,73,55,46,30,72,72,60,47,65,41,7,13,8,18,33,32,31,47,25,30,38,42,42,22,43],"2026-11-17":[25,28,30,10,20,30,10,37,20,35,60,40,30,20,10,39,42,35,30,45,50,20,40,60,37,73,55,46,30,72,72,60,47,65,41,7,13,8,18,33,32,31,47,25,30,38,42,42,22,43]},"조은비":{"2026-03-03":[75,88,69,77,48,91,29,87,80,80,76,71,70,88,75,80,80,78,80,77,83,86,70,80,81,86,70,87,88,59,79,77,86,72,63,44,77,78,68,81,86,84,85,86,92,78,69,77,74,86],"2026-03-10":[75,88,69,77,48,91,29,87,80,80,76,71,70,88,75,80,80,78,80,77,83,86,70,80,81,86,70,87,88,59,79,77,86,72,63,44,77,78,68,81,86,84,85,86,92,78,69,77,74,86],"2026-03-17":[75,88,69,77,48,91,29,87,80,80,76,71,70,88,75,80,80,78,80,77,83,86,70,80,81,86,70,87,88,59,79,77,86,72,63,44,77,78,68,81,86,84,85,86,92,78,69,77,74,86],"2026-03-31":[75,88,69,78,48,91,29,87,80,81,77,72,70,88,75,80,80,78,81,78,83,86,70,80,81,87,70,87,89,59,79,77,87,72,63,44,77,78,68,81,86,84,85,86,92,78,69,77,74,87],"2026-04-07":[76,88,70,78,48,92,29,87,81,81,77,72,71,88,76,80,81,78,81,78,83,87,71,80,82,87,70,87,89,60,80,78,87,73,64,44,77,78,68,81,86,85,85,87,93,79,70,78,75,87],"2026-04-28":[76,88,70,78,48,92,29,87,81,81,77,72,71,88,76,80,81,78,81,78,83,87,71,80,82,87,70,87,89,60,80,78,87,73,64,44,77,78,68,81,86,85,85,87,93,79,70,78,75,87],"2026-05-12":[76,89,70,78,49,92,29,88,81,81,77,72,71,89,76,81,81,79,81,78,84,87,71,81,82,87,71,88,89,60,80,78,87,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,87],"2026-05-21":[76,89,70,78,49,92,29,88,81,81,77,72,71,89,76,81,81,79,81,78,84,87,71,81,82,87,71,88,89,60,80,78,87,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,87],"2026-05-26":[76,89,70,78,49,92,29,88,81,81,77,72,71,89,76,81,81,79,81,78,84,87,71,81,82,87,71,88,89,60,80,78,87,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,87],"2026-06-02":[76,89,70,79,49,92,29,88,81,82,78,73,71,89,76,81,81,79,82,79,84,87,71,81,82,88,71,88,90,60,80,78,88,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,88],"2026-06-09":[76,89,70,79,49,92,29,88,81,82,78,73,71,89,76,81,81,79,82,79,84,87,71,81,82,88,71,88,90,60,80,78,88,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,88],"2026-06-23":[76,89,70,79,49,92,29,88,81,82,78,73,71,89,76,81,81,79,82,79,84,87,71,81,82,88,71,88,90,60,80,78,88,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,88],"2026-06-30":[76,89,70,79,49,92,29,88,81,82,78,73,71,89,76,81,81,79,82,79,84,87,71,81,82,88,71,88,90,60,80,78,88,73,64,44,77,79,69,82,87,85,86,87,93,79,70,78,75,88],"2026-07-07":[77,89,71,79,49,93,30,88,82,82,78,73,72,89,77,81,82,79,82,79,84,88,72,81,83,88,71,88,90,61,81,79,88,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,88],"2026-07-14":[77,89,71,79,49,93,30,88,82,82,78,73,72,89,77,81,82,79,82,79,84,88,72,81,83,88,71,88,90,61,81,79,88,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,88],"2026-07-28":[77,89,71,79,49,93,30,88,82,82,78,73,72,89,77,81,82,79,82,79,84,88,72,81,83,88,71,88,90,61,81,79,88,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,88],"2026-08-11":[77,89,71,79,49,93,30,88,82,82,78,73,72,89,77,81,82,79,82,79,84,88,72,81,83,88,71,88,90,61,81,79,88,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,88],"2026-08-20":[77,89,71,80,49,93,30,88,82,83,79,74,72,89,77,81,82,79,83,80,84,88,72,81,83,89,71,88,91,61,81,79,89,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,89],"2026-08-25":[77,89,71,80,49,93,30,88,82,83,79,74,72,89,77,81,82,79,83,80,84,88,72,81,83,89,71,88,91,61,81,79,89,74,65,45,78,79,69,82,87,86,86,88,94,80,71,79,76,89],"2026-09-01":[77,90,71,80,50,93,30,89,82,83,79,74,72,90,77,82,82,80,83,80,85,88,72,82,83,89,72,89,91,61,81,79,89,74,65,45,78,80,70,83,88,86,87,88,94,80,71,79,76,89],"2026-09-08":[77,90,71,80,50,93,30,89,82,83,79,74,72,90,77,82,82,80,83,80,85,88,72,82,83,89,72,89,91,61,81,79,89,74,65,45,78,80,70,83,88,86,87,88,94,80,71,79,76,89],"2026-09-22":[77,90,71,80,50,93,30,89,82,83,79,74,72,90,77,82,82,80,83,80,85,88,72,82,83,89,72,89,91,61,81,79,89,74,65,45,78,80,70,83,88,86,87,88,94,80,71,79,76,89],"2026-09-29":[78,90,72,80,50,94,30,89,83,83,79,74,73,90,78,82,83,80,83,80,85,89,73,82,84,89,72,89,91,62,82,80,89,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,89],"2026-10-13":[78,90,72,80,50,94,30,89,83,83,79,74,73,90,78,82,83,80,83,80,85,89,73,82,84,89,72,89,91,62,82,80,89,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,89],"2026-10-27":[78,90,72,81,50,94,30,89,83,84,80,75,73,90,78,82,83,80,84,81,85,89,73,82,84,90,72,89,92,62,82,80,90,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,90],"2026-11-03":[78,90,72,81,50,94,30,89,83,84,80,75,73,90,78,82,83,80,84,81,85,89,73,82,84,90,72,89,92,62,82,80,90,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,90],"2026-11-10":[78,90,72,81,50,94,30,89,83,84,80,75,73,90,78,82,83,80,84,81,85,89,73,82,84,90,72,89,92,62,82,80,90,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,90],"2026-11-17":[78,90,72,81,50,94,30,89,83,84,80,75,73,90,78,82,83,80,84,81,85,89,73,82,84,90,72,89,92,62,82,80,90,75,66,45,78,80,70,83,88,87,87,89,95,81,72,80,77,90]},"조훈지":{"2026-03-05":[20,43,1,8,8,39,26,17,28,16,20,9,16,13,13,21,30,14,23,16,25,25,15,11,24,8,4,13,24,20,43,56,29,15,20,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-03-10":[20,43,1,8,8,39,26,17,28,16,20,9,16,13,13,21,30,14,23,16,25,25,15,11,24,8,4,13,24,20,43,56,29,15,20,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-03-17":[20,43,1,8,8,40,26,17,28,16,20,9,16,13,13,21,30,14,23,16,25,25,15,11,24,8,4,13,24,20,44,57,30,15,20,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-03-24":[20,44,1,8,8,40,26,17,29,16,20,9,16,13,13,21,31,14,24,16,25,25,15,11,25,8,4,13,25,20,44,57,30,15,20,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-03-31":[20,44,1,8,8,41,27,18,29,17,21,9,17,14,13,22,31,15,24,16,26,25,16,11,25,8,4,13,25,21,45,57,30,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-04-14":[21,44,1,8,8,41,27,18,29,17,21,9,17,14,13,22,31,15,24,16,26,26,16,11,25,8,4,13,25,21,45,58,31,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-04-21":[21,44,1,8,8,41,27,18,29,17,21,9,17,14,13,22,31,15,24,16,26,26,16,11,25,8,4,13,25,21,45,58,31,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-04-28":[21,45,1,8,8,42,27,18,30,17,21,9,17,14,13,22,31,15,25,16,26,26,16,11,25,8,4,13,25,21,46,58,31,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-05-12":[21,45,1,9,9,42,27,18,30,17,21,9,17,14,14,22,32,15,25,17,26,26,16,12,26,9,4,14,26,21,46,58,31,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-05-19":[21,45,1,9,9,42,27,18,30,17,21,9,17,14,14,22,32,15,25,17,26,26,16,12,26,9,4,14,26,21,47,59,32,16,21,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-06-02":[21,45,1,9,9,43,27,19,30,17,22,9,17,14,14,23,32,15,25,17,27,26,17,12,26,9,4,14,26,22,47,59,32,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-06-09":[21,46,1,9,9,43,27,19,31,17,22,9,17,14,14,23,32,15,26,17,27,26,17,12,26,9,4,14,26,22,47,59,32,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-06-16":[21,46,1,9,9,43,28,19,31,18,22,9,18,15,14,23,32,16,26,17,27,26,17,12,26,9,4,14,26,22,48,60,33,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-06-23":[21,46,1,9,9,44,28,19,31,18,22,9,18,15,14,23,33,16,26,17,27,26,17,12,27,9,4,14,27,22,48,60,33,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-06-30":[21,46,1,9,9,44,28,19,31,18,22,9,18,15,14,23,33,16,26,17,27,26,17,12,27,9,4,14,27,22,48,60,33,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-07-07":[21,46,1,9,9,44,28,19,31,18,22,9,18,15,14,23,33,16,26,17,27,26,17,12,27,9,4,14,27,22,49,60,33,17,22,2,3,1,3,6,4,0,4,0,0,2,0,0,0,0],"2026-07-14":[22,47,1,9,9,45,28,20,32,18,23,10,18,15,14,24,33,16,27,17,28,27,18,12,27,9,5,14,27,23,49,61,34,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-07-28":[22,47,1,9,9,45,28,20,32,18,23,10,18,15,14,24,33,16,27,17,28,27,18,12,27,9,5,14,27,23,49,61,34,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-08-11":[22,47,1,9,9,45,28,20,32,18,23,10,18,15,14,24,33,16,27,17,28,27,18,12,27,9,5,14,27,23,50,61,34,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-08-18":[22,47,1,9,9,46,28,20,32,18,23,10,18,15,14,24,34,16,27,17,28,27,18,12,28,9,5,14,28,23,50,61,34,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-08-25":[22,47,1,9,9,46,29,20,32,19,23,10,19,16,14,24,34,17,27,17,28,27,18,12,28,9,5,14,28,23,51,62,35,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-09-01":[22,48,1,9,9,46,29,20,33,19,23,10,19,16,14,24,34,17,28,17,28,27,18,12,28,9,5,14,28,23,51,62,35,18,23,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-09-08":[22,48,1,9,9,47,29,21,33,19,24,10,19,16,14,25,34,17,28,17,29,27,19,12,28,9,5,14,28,24,51,62,35,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-09-15":[22,48,1,9,9,47,29,21,33,19,24,10,19,16,14,25,34,17,28,17,29,27,19,12,28,9,5,14,28,24,52,63,36,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-09-22":[22,48,1,10,10,47,29,21,33,19,24,10,19,16,15,25,35,17,28,18,29,27,19,13,29,10,5,15,29,24,52,63,36,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-10-06":[22,49,1,10,10,48,29,21,34,19,24,10,19,16,15,25,35,17,29,18,29,27,19,13,29,10,5,15,29,24,53,63,36,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-10-13":[23,49,1,10,10,48,29,21,34,19,24,10,19,16,15,25,35,17,29,18,29,28,19,13,29,10,5,15,29,24,53,64,37,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-10-20":[23,49,1,10,10,49,29,21,34,19,24,10,19,16,15,25,35,17,29,18,29,28,19,13,29,10,5,15,29,24,53,64,37,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-10-27":[23,49,1,10,10,49,30,21,34,20,24,10,20,17,15,25,35,18,29,18,29,28,19,13,29,10,5,15,29,24,54,64,37,19,24,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-11-03":[23,49,1,10,10,49,30,22,34,20,25,10,20,17,15,26,36,18,29,18,30,28,20,13,30,10,5,15,30,25,54,64,37,20,25,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-11-10":[23,50,1,10,10,50,30,22,35,20,25,10,20,17,15,26,36,18,30,18,30,28,20,13,30,10,5,15,30,25,55,65,38,20,25,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0],"2026-11-17":[23,50,1,10,10,50,30,22,35,20,25,10,20,17,15,26,36,18,30,18,30,28,20,13,30,10,5,15,30,25,55,65,38,20,25,2,3,1,3,7,5,0,5,0,0,3,0,0,0,0]}};
+const EST_FILLED={"김나연":["2026-08-27","2026-08-28"],"김리원":["2026-08-28"],"박지예":["2026-08-28"]}; // 옛 22항목 기록을 50항목으로 채워 교체하는 날짜
+function estCount(){ let n=0; Object.keys(EST_HISTORY).forEach(nm=>{ n+=Object.keys(EST_HISTORY[nm]).length; }); return n; }
+// 이미 들어간 추정 기록 개수
+function estAppliedCount(){
+  let n=0; const H=DATA.stat_history||{};
+  Object.keys(H).forEach(k=>{ const h=H[k]||{}; Object.keys(h).forEach(d=>{ if(h[d]&&h[d]._est) n++; }); });
+  return n;
+}
+// 옛 22항목 형식인지 (50항목 중 '발리' 같은 새 항목이 없으면 옛 형식)
+function isOldFormatSnap(s){ return !!s && !('발리' in s) && !('긴패스' in s); }
+function estBoxHtml(){
+  if(adminLevel()!==1) return '';
+  const done=estAppliedCount();
+  const total=estCount();
+  const btns = done>0
+    ? `<span style="font-size:12px;color:#1a7d4a;font-weight:700;">✅ 추정 기록 ${done}개 들어가 있음</span>
+       <button class="ev-xbtn" onclick="estHistoryRemove()" style="padding:7px 12px;">🗑 추정 기록만 지우기</button>`
+    : `<button class="qna-send" onclick="estHistoryApply()" style="padding:9px 16px;">📥 추정 성장기록 넣기 (${Object.keys(EST_HISTORY).length}명 · ${total}개)</button>`;
+  return `<div id="estBox" style="margin-top:12px;padding:10px 12px;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#f6fbff;">
+    <div style="font-size:12px;font-weight:700;color:#1a3a5c;margin-bottom:6px;">📈 주간 성장기록 (3/3~11/17 추정)</div>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">${btns}</div>
+    <div id="estMsg" style="margin-top:6px;"></div>
+    <div style="font-size:11px;color:#8aa;margin-top:6px;line-height:1.6;">※ 출석 기록을 바탕으로 만든 주별 추정 기록이에요. 대표님이 직접 확정한 기록은 덮어쓰지 않아요.<br>※ '지우기'는 추정 기록만 지워요(직접 확정한 기록은 그대로).</div>
+  </div>`;
+}
+function estHistoryApply(){
+  if(adminLevel()!==1) return alert('관리자1만 할 수 있어요.');
+  const H=DATA.stat_history||{};
+  const upd={}; let add=0, skip=0, repl=0;
+  Object.keys(EST_HISTORY).forEach(nm=>{
+    const key=statKey(nm); const cur=H[key]||{};
+    const filledDates=EST_FILLED[nm]||[];
+    Object.keys(EST_HISTORY[nm]).forEach(d=>{
+      const ex=cur[d];
+      if(ex && !ex._est){
+        // 직접 확정한 기록은 보호. 단, 옛 22항목 기록(지정된 날짜)은 채워서 교체
+        if(!(filledDates.indexOf(d)>=0 && isOldFormatSnap(ex))){ skip++; return; }
+        repl++;
+      }else add++;
+      const vals=EST_HISTORY[nm][d]; const snap={};
+      SR_KEYS.forEach((k,i)=>{ snap[k]=vals[i]||0; });
+      snap.ovr=statOVR2(snap);
+      snap._est=true;
+      if(filledDates.indexOf(d)>=0) snap._filled=true;
+      snap._ts=Date.now();
+      upd[key+'/'+d]=snap;
+    });
+  });
+  const n=Object.keys(upd).length;
+  if(!n){ alert('넣을 기록이 없어요.'); return; }
+  if(!confirm(Object.keys(EST_HISTORY).length+'명의 추정 성장기록 '+n+'개를 넣을까요?\n(새로 추가 '+add+'개 · 옛 형식 교체 '+repl+'개 · 직접 확정 기록 보호 '+skip+'개)')) return;
+  const msg=document.getElementById('estMsg');
+  if(msg) msg.innerHTML='<span style="color:#8aa;font-size:12px;">저장 중…</span>';
+  ROOT.child('stat_history').update(upd).then(()=>{
+    if(msg) msg.innerHTML='<div style="background:#eafaf0;border:1px solid #7fd3a3;color:#1a7d4a;padding:8px 12px;font-size:13px;">✅ 완료! <b>'+n+'개</b> 기록을 넣었어요.'+(skip?' (직접 확정 기록 '+skip+'개는 그대로 뒀어요)':'')+'</div>';
+    setTimeout(()=>{ const b=document.getElementById('estBox'); if(b) b.outerHTML=estBoxHtml(); },1200);
+  }).catch(err=>{ if(msg) msg.innerHTML='<span style="color:#c0392b;font-size:12px;">저장 오류: '+esc(String(err&&err.message||err))+'</span>'; });
+}
+function estHistoryRemove(){
+  if(adminLevel()!==1) return alert('관리자1만 할 수 있어요.');
+  const H=DATA.stat_history||{}; const upd={};
+  Object.keys(H).forEach(k=>{ const h=H[k]||{}; Object.keys(h).forEach(d=>{ if(h[d]&&h[d]._est) upd[k+'/'+d]=null; }); });
+  const n=Object.keys(upd).length;
+  if(!n){ alert('지울 추정 기록이 없어요.'); return; }
+  if(!confirm('추정 기록 '+n+'개를 지울까요?\n(직접 확정한 기록은 지우지 않아요)')) return;
+  ROOT.child('stat_history').update(upd).then(()=>{
+    alert('🗑 추정 기록 '+n+'개를 지웠어요.');
+    const b=document.getElementById('estBox'); if(b) b.outerHTML=estBoxHtml();
+  }).catch(err=>alert('삭제 오류: '+(err&&err.message||err)));
 }
 // --- 스탯 관리 탭 ---
 function adminToolsStatHtml(){
@@ -2514,7 +3338,108 @@ function adminToolsQuizHtml(){
     </div>
     <div style="font-size:12px;font-weight:700;color:#5a7585;margin:8px 0 4px;">등록된 퀴즈</div>
     <div id="mQuizListAdmin" style="font-size:12px;max-height:280px;overflow-y:auto;"></div>
+    ${quizArchiveBoxHtml()}
   `;
+}
+
+// ===== 퀴즈 시즌 기록 보관 (관리자1 전용) =====
+// quiz_archive/season1 = {name, savedAt, count, records:[...], quizzes:[...]}
+function quizArchArr(v){ return Array.isArray(v)?v:(v&&typeof v==='object'?Object.values(v):[]); }
+// 답 표시: 객관식은 보기 번호 → 보기 글자로
+function quizArchAnsText(r,v,qMap){
+  if(v===undefined||v===null||v==='') return '-';
+  const opts=r.options||((qMap[r.q]||{}).options);
+  if(r.type==='mc' && Array.isArray(opts)){ const i=parseInt(v,10); if(!isNaN(i)&&opts[i]!==undefined) return (i+1)+'번 '+opts[i]; }
+  return String(v);
+}
+function quizArchiveBoxHtml(){
+  if(adminLevel()!==1) return '';
+  const a=(DATA.quiz_archive||{}).season1;
+  const nowCnt=(DATA.quiz_records||[]).length;
+  let body;
+  if(a){
+    const d=new Date(a.savedAt||0);
+    const ds=d.getFullYear()+'.'+String(d.getMonth()+1).padStart(2,'0')+'.'+String(d.getDate()).padStart(2,'0')+' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+    const extra=nowCnt-(a.count||0);
+    body=`<div style="font-size:12px;color:#1a7d4a;font-weight:700;margin-bottom:6px;">✅ 시즌1 보관됨 · ${a.count||0}건 · ${ds}</div>
+      ${extra>0?`<div style="font-size:11px;color:#a06a00;margin-bottom:6px;">※ 보관 뒤에 새 기록이 ${extra}건 더 쌓였어요. '최신으로 다시 보관'을 누르면 합쳐서 저장돼요.</div>`:''}
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button class="qna-send sm" style="margin:0;" onclick="quizArchiveView('season1')">📖 시즌1 기록 보기</button>
+        <button class="qna-send sm" style="margin:0;background:#9aa6ae;" onclick="quizArchiveSave(true)">🔄 최신으로 다시 보관</button>
+      </div>`;
+  }else{
+    body=`<button class="qna-send sm" style="margin:0;" onclick="quizArchiveSave(false)">📦 지금까지 기록을 시즌1로 보관 (${nowCnt}건)</button>`;
+  }
+  return `<div style="margin-top:14px;padding:10px 12px;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#f6fbff;">
+    <div style="font-size:12px;font-weight:700;color:#1a3a5c;margin-bottom:6px;">📦 퀴즈 시즌 기록 보관 <span style="font-size:10px;color:#8aa;font-weight:400;">(관리자만 보여요)</span></div>
+    ${body}
+    <div style="font-size:11px;color:#8aa;margin-top:6px;line-height:1.6;">※ 보관은 <b>복사</b>예요. 지금 퀴즈 기록·랭킹은 그대로 남아요.<br>※ 기록 비우기(새 시즌 시작)는 보스 배틀이 완성되는 날 따로 해요.</div>
+  </div>`;
+}
+function quizArchiveSave(again){
+  if(adminLevel()!==1) return alert('관리자1만 할 수 있어요.');
+  const recs=(DATA.quiz_records||[]).slice();
+  if(!recs.length) return alert('보관할 퀴즈 기록이 없어요.');
+  if(!confirm((again?'시즌1 보관본을 최신 기록으로 바꿀까요?\n':'지금까지의 퀴즈 기록을 시즌1로 보관할까요?\n')+'(기록 '+recs.length+'건 · 지금 기록은 그대로 남아요)')) return;
+  const payload={name:'시즌1', savedAt:Date.now(), count:recs.length, records:recs, quizzes:(DATA.quizzes||[]).slice()};
+  ROOT.child('quiz_archive/season1').set(payload).then(()=>{
+    alert('📦 시즌1 보관 완료! ('+recs.length+'건)');
+    if(typeof adminToolsTab==='function') setTimeout(()=>adminToolsTab('quiz'),300);
+  }).catch(err=>alert('보관 오류: '+(err&&err.message||err)));
+}
+// 보관된 시즌 기록 보기 (요약 + 멤버별 + 많이 틀린 문제 + 멤버별 오답노트)
+function quizArchiveView(season, pickUser){
+  if(adminLevel()!==1) return alert('관리자1만 볼 수 있어요.');
+  const a=(DATA.quiz_archive||{})[season];
+  const body=document.getElementById('adminToolsBody');
+  if(!a||!body) return alert('보관된 기록이 없어요.');
+  const recs=quizArchArr(a.records).filter(r=>r&&r.user);
+  const by={};
+  recs.slice().sort((x,y)=>(x.ts||0)-(y.ts||0)).forEach(r=>{
+    const u=(by[r.user]=by[r.user]||{t:0,o:0,cur:0,best:0});
+    u.t++; if(r.correct){ u.o++; u.cur++; if(u.cur>u.best) u.best=u.cur; } else u.cur=0;
+  });
+  const users=Object.keys(by).sort((x,y)=>by[y].o-by[x].o || by[y].t-by[x].t);
+  const tot=recs.length, ok=recs.filter(r=>r.correct).length;
+  const dates=recs.map(r=>r.date).filter(Boolean).sort((x,y)=>String(x).replace(/\D/g,'').padEnd(8,'0')<String(y).replace(/\D/g,'').padEnd(8,'0')?-1:1);
+  // 문제별 오답률
+  const byQ={};
+  recs.forEach(r=>{ const k=r.q||''; const s=(byQ[k]=byQ[k]||{t:0,x:0}); s.t++; if(!r.correct) s.x++; });
+  const hardQ=Object.keys(byQ).filter(k=>byQ[k].t>=3).map(k=>({q:k,t:byQ[k].t,x:byQ[k].x,r:Math.round(byQ[k].x/byQ[k].t*100)}))
+    .sort((p,q)=>q.r-p.r || q.x-p.x).slice(0,10);
+  const card=(t,v)=>`<div style="border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fff;padding:8px;"><div style="font-size:11px;color:#5a7585;">${t}</div><div style="font-size:18px;font-weight:800;color:#1a3a5c;">${v}</div></div>`;
+  const rows=users.map((u,i)=>{ const s=by[u]; const rate=Math.round(s.o/s.t*100);
+    return `<tr${u===pickUser?' style="background:#fff7e6;"':''}><td>${i+1}</td><td style="font-weight:700;"><span style="cursor:pointer;color:#2176a8;text-decoration:underline;" onclick="quizArchiveView('${season}','${esc(u).replace(/'/g,"\\'")}')">${esc(u)}</span></td><td style="text-align:center;">${s.t}</td><td style="text-align:center;color:#2e8b3d;font-weight:700;">${s.o}</td><td style="text-align:center;">${rate}%</td><td style="text-align:center;">${s.best}</td></tr>`; }).join('');
+  let wrongHtml='';
+  if(pickUser){
+    const qMap={}; quizArchArr(a.quizzes).forEach(q=>{ if(q&&q.q) qMap[q.q]=q; });
+    const wr=recs.filter(r=>r.user===pickUser && !r.correct);
+    const seen={}; const list=[];
+    wr.forEach(r=>{ const k=r.q||''; if(seen[k]){ seen[k].n++; return; } seen[k]={r:r,n:1}; list.push(seen[k]); });
+    wrongHtml=`<div class="qz-board" id="qzArchWrong" style="margin-top:12px;">
+      <div class="qz-board-h">📕 ${esc(pickUser)}님 오답노트 <span class="qz-board-sub">(틀린 문제 ${list.length}개)</span></div>
+      ${list.map(x=>`<div style="padding:6px 0;border-bottom:1px dashed #cfe6f5;font-size:12px;line-height:1.5;">${esc(x.r.q||'')}${x.n>1?` <span style="color:#c0392b;font-size:11px;">(${x.n}번 틀림)</span>`:''}<div style="font-size:11px;color:#8aa;">고른 답: <span style="color:#c0392b;">${esc(quizArchAnsText(x.r,x.r.picked,qMap))}</span> · 정답: <span style="color:#1a7d4a;">${esc(quizArchAnsText(x.r,(x.r.answer!==undefined?x.r.answer:(qMap[x.r.q]||{}).answer),qMap))}</span> · ${esc(x.r.date||'')}</div></div>`).join('')||'<div style="color:#8aa;font-size:12px;">틀린 문제가 없어요! 👏</div>'}
+    </div>`;
+  }
+  body.innerHTML=`<div class="game-skin">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <b style="color:#1a3a5c;">📖 ${esc(a.name||season)} 퀴즈 기록</b>
+      <button class="qna-send sm" style="margin:0;background:#9aa6ae;" onclick="adminToolsTab('quiz')">◀ 돌아가기</button>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:12px;">
+      ${card('총 풀이',tot+'건')}${card('참여 멤버',users.length+'명')}${card('전체 정답률',(tot?Math.round(ok/tot*100):0)+'%')}${card('기간',(dates[0]||'-')+'<br><span style="font-size:12px;">~ '+(dates[dates.length-1]||'-')+'</span>')}
+    </div>
+    <div class="qz-board">
+      <div class="qz-board-h">🏅 멤버별 기록 <span class="qz-board-sub">(이름을 누르면 오답노트)</span></div>
+      <table class="lst" style="font-size:12px;"><tr><th>#</th><th>이름</th><th>풀이</th><th>정답</th><th>정답률</th><th>최고콤보</th></tr>${rows}</table>
+    </div>
+    ${wrongHtml}
+    <div class="qz-board" style="margin-top:12px;">
+      <div class="qz-board-h">💀 많이 틀린 문제 TOP10 <span class="qz-board-sub">(3번 이상 출제)</span></div>
+      ${hardQ.map((h,i)=>`<div style="padding:6px 0;border-bottom:1px dashed #cfe6f5;font-size:12px;line-height:1.5;"><b>${i+1}.</b> ${esc(h.q)} <span style="color:#c0392b;font-weight:700;">오답률 ${h.r}%</span> <span style="color:#8aa;font-size:11px;">(${h.x}/${h.t})</span></div>`).join('')||'<div style="color:#8aa;font-size:12px;">데이터가 부족해요.</div>'}
+    </div>
+  </div>`;
+  if(pickUser) setTimeout(()=>{ const w=document.getElementById('qzArchWrong'); if(w) w.scrollIntoView({behavior:'smooth',block:'start'}); },50);
 }
 // 모달용 퀴즈 대량 등록 (기존 parseBulkQuiz 재사용)
 function mBulkAddQuiz(){
@@ -3733,6 +4658,13 @@ const DEFAULT={
   futsal_diag:{},
   quizzes:[],
   quiz_records:[],
+  quiz_archive:{},
+  mvp_votes:{},
+  mvp_settings:{},
+  mvp_awards:{},
+  mvp_warn:{},
+  skill_lv:{},
+  skill_seed:{},
   replies:[],
   activity_log:[],
   levelRewards:{},
@@ -4007,6 +4939,13 @@ ROOT.on('value',snap=>{
     futsal_diag:(v.futsal_diag&&typeof v.futsal_diag==='object'?v.futsal_diag:{}),
     quizzes:(Array.isArray(v.quizzes)?v.quizzes:DEFAULT.quizzes),
     quiz_records:(Array.isArray(v.quiz_records)?v.quiz_records:[]),
+    quiz_archive:(v.quiz_archive&&typeof v.quiz_archive==='object'?v.quiz_archive:{}),
+    mvp_votes:(v.mvp_votes&&typeof v.mvp_votes==='object'?v.mvp_votes:{}),
+    mvp_settings:(v.mvp_settings&&typeof v.mvp_settings==='object'?v.mvp_settings:{}),
+    mvp_awards:(v.mvp_awards&&typeof v.mvp_awards==='object'?v.mvp_awards:{}),
+    mvp_warn:(v.mvp_warn&&typeof v.mvp_warn==='object'?v.mvp_warn:{}),
+    skill_lv:(v.skill_lv&&typeof v.skill_lv==='object'?v.skill_lv:{}),
+    skill_seed:(v.skill_seed&&typeof v.skill_seed==='object'?v.skill_seed:{}),
     replies:(Array.isArray(v.replies)?v.replies:[]),
     activity_log:(Array.isArray(v.activity_log)?v.activity_log:[]),
     levelRewards:(v.levelRewards&&typeof v.levelRewards==='object'?v.levelRewards:{}),
@@ -4062,6 +5001,8 @@ ROOT.on('value',snap=>{
       checkGrowthDiaryNotify();
     }
   }catch(e){}
+  try{ setTimeout(mvpCheckReminder,1500); }catch(e){}
+  try{ skillAutoSeed(); }catch(e){} // 관리자1 접속 시: 시작 레벨 없는 사람만 OVR로 저장 // 베스트 플레이어 투표 안 했으면 알림(세션당 1번)
 },()=>setStatus(false));
 
 function setStatus(ok){const el=document.getElementById('dbStatus');el.textContent=ok?'● DB 연결됨':'○ 연결 실패';el.style.color=ok?'#2e8b3d':'#c0392b';}
@@ -4984,6 +5925,7 @@ function pageHome(){
     </div>` : '';
 
   return `
+    ${skillHomeCard()}${mvpHomeCard()}${skillHomeLine()}
     <div class="minisection">
       <div class="mr-left">
         <div class="mr-img-head">⚽ WAVE FC Mini-Room</div>
@@ -9411,6 +10353,7 @@ function pageActivity(){
           <div class="lv-face">${levelFace(lv,72)}</div>
           <div class="lv-name">${esc(shownName)}</div>
           <div class="lv-badge">${levelName(lv)}</div>
+          ${mvpBadge(m.name)}
           <div class="lv-bar"><div class="lv-bar-in" style="width:${info.next?Math.round((1-info.need/LEVEL_STEP)*100):100}%;"></div></div>
           <div class="lv-score">${(+m.score.toFixed(1))}점${info.next?` · 다음 레벨까지 ${(+info.need.toFixed(1))}점`:' · 최고 레벨!'}</div>
           <div class="lv-fliphint lv-rank">${rankLabel}</div>
