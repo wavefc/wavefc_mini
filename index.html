@@ -1832,35 +1832,8 @@
     body .snap-detail-back{font-size:10px !important;padding:3px 8px !important;}
   }
 
-  /* ===== 0828_54 캐릭터 꾸미기 ===== */
-  .cface{position:relative;display:inline-block;line-height:0;}
-  .cface > img{display:block;}
-  .cacc{position:absolute;line-height:1;pointer-events:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.25));}
-  .cacc-top{top:-16%;left:50%;transform:translateX(-50%);}
-  .cacc-eye{top:52%;left:50%;transform:translate(-50%,-50%);}
-  .cacc-tr{top:-6%;right:-8%;}
-  .cacc-tl{top:-6%;left:-8%;}
-  .cacc-br{bottom:-4%;right:-8%;}
-  .cacc-bl{bottom:-4%;left:-8%;}
-  .cacc-btn{margin-top:5px;font-size:11px;font-weight:800;background:#fff7d6;color:#8a5a00;border:1.5px solid #e0a93b;border-radius:10px;padding:2px 8px;cursor:pointer;}
-  .accp-ov{position:fixed;inset:0;background:rgba(10,30,50,.45);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;}
-  .accp-box{background:#fff;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;width:100%;max-width:340px;padding:12px;max-height:90vh;overflow-y:auto;}
-  .accp-h{font-weight:800;color:#1a3a5c;font-size:14px;}
-  .accp-h small{font-size:11px;color:#8aa;margin-left:4px;}
-  .accp-prev{display:flex;justify-content:center;padding:16px 0 10px;}
-  .accp-tip{font-size:11px;color:#5a7585;text-align:center;margin-bottom:8px;}
-  .accp-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;}
-  .accp-item{display:flex;flex-direction:column;align-items:center;gap:1px;background:#f4f8fb;border:1.5px solid #cfdde8;padding:5px 2px;cursor:pointer;font-family:inherit;}
-  .accp-item.on{background:#e3f2fc;border-color:#2176a8;box-shadow:inset 0 0 0 1px #2176a8;}
-  .accp-item.locked{opacity:.45;cursor:default;}
-  .accp-e{font-size:22px;line-height:1.1;}
-  .accp-n{font-size:10px;font-weight:800;color:#1a3a5c;}
-  .accp-p{font-size:8.5px;color:#8aa;}
+  /* ===== 0828_54 휴대폰 스냅·멤버·공부·질문 ===== */
   @media(max-width:680px){
-    body .lv-card .lv-face > .cface{width:44px !important;height:44px !important;}
-    body .lv-card .lv-face .cface > img{width:44px !important;height:44px !important;}
-    body .lv-card .lv-face .cacc{font-size:15px !important;}
-    body .cacc-btn{font-size:9px;padding:1px 5px;margin-top:3px;}
     /* 스냅 목록: 3칸 */
     body .snap-cards{grid-template-columns:repeat(3,minmax(0,1fr)) !important;gap:8px 6px !important;}
     body .snap-meta-title{font-size:10.5px !important;line-height:1.3 !important;}
@@ -4293,69 +4266,6 @@ function levelFace(level, size){
   const src=LEVEL_FACE_IMG[lv]||LEVEL_FACE_IMG[1];
   return '<img src="'+src+'" alt="Lv.'+lv+'" width="'+size+'" height="'+size+'" style="display:block;image-rendering:auto;border-radius:8px;">';
 }
-// ===== (0828_54) 캐릭터 꾸미기: 레벨이 오르면 아이템이 하나씩 열림. 자리마다 1개씩 달 수 있음 =====
-const CHAR_ACC=[
-  {k:'ribbon', e:'🎀', lv:2,  n:'리본',    p:'tr'},
-  {k:'cap',    e:'🧢', lv:4,  n:'모자',    p:'top'},
-  {k:'ball',   e:'⚽', lv:6,  n:'축구공',  p:'br'},
-  {k:'glass',  e:'🕶️', lv:8,  n:'선글라스', p:'eye'},
-  {k:'flower', e:'🌸', lv:10, n:'꽃',      p:'tl'},
-  {k:'medal',  e:'🏅', lv:12, n:'메달',    p:'bl'},
-  {k:'star',   e:'⭐', lv:15, n:'별',      p:'tr'},
-  {k:'fire',   e:'🔥', lv:18, n:'불꽃',    p:'br'},
-  {k:'wave',   e:'🌊', lv:21, n:'파도',    p:'bl'},
-  {k:'crown',  e:'👑', lv:24, n:'왕관',    p:'top'},
-  {k:'trophy', e:'🏆', lv:27, n:'트로피',  p:'br'},
-  {k:'gem',    e:'💎', lv:30, n:'보석',    p:'tl'}
-];
-const CHAR_ACC_POS={tr:'오른쪽 위',top:'머리',br:'오른쪽 아래',eye:'눈',tl:'왼쪽 위',bl:'왼쪽 아래'};
-function charAccKeys(name){
-  const v=(DATA.char_acc||{})[statKey(name)];
-  if(Array.isArray(v)) return v.filter(x=>typeof x==='string');
-  if(v&&typeof v==='object') return Object.values(v).filter(x=>typeof x==='string');
-  return (typeof v==='string')?[v]:[];
-}
-function charAccOf(name,lv){
-  const ks=charAccKeys(name);
-  return CHAR_ACC.filter(a=>ks.includes(a.k) && a.lv<=lv);
-}
-function charFaceHtml(name,lv,size){
-  const fs=Math.round(size*0.34);
-  const acc=charAccOf(name,lv).map(a=>`<span class="cacc cacc-${a.p}" style="font-size:${a.p==='eye'?Math.round(fs*1.15):fs}px">${a.e}</span>`).join('');
-  return `<div class="cface">${levelFace(lv,size)}${acc}</div>`;
-}
-function openAccPicker(){
-  const nm=myRealName(); if(!nm||!isMember()) return alert('회원만 꾸밀 수 있어요.');
-  const lv=scoreToLevel(activityScore(nm));
-  const mine=charAccKeys(nm);
-  const items=CHAR_ACC.map(a=>{
-    const open=a.lv<=lv, on=mine.includes(a.k);
-    return `<button type="button" class="accp-item${on?' on':''}${open?'':' locked'}" ${open?`onclick="toggleCharAcc('${a.k}')"`:''}>
-      <span class="accp-e">${open?a.e:'🔒'}</span><span class="accp-n">${open?a.n:'Lv.'+a.lv}</span><span class="accp-p">${open?CHAR_ACC_POS[a.p]:a.n}</span></button>`;
-  }).join('');
-  let ov=document.getElementById('accPick');
-  if(!ov){ ov=document.createElement('div'); ov.id='accPick'; ov.className='accp-ov'; ov.onclick=e=>{ if(e.target===ov) closeAccPicker(); }; document.body.appendChild(ov); }
-  ov.innerHTML=`<div class="accp-box">
-    <div class="accp-h">🎒 내 캐릭터 꾸미기 <small>지금 Lv.${lv}</small></div>
-    <div class="accp-prev">${charFaceHtml(nm,lv,96)}</div>
-    <div class="accp-tip">눌러서 달고, 다시 누르면 빼요. 같은 자리에는 하나만 달 수 있어요.</div>
-    <div class="accp-grid">${items}</div>
-    <button type="button" class="qna-send sm" style="width:100%;margin-top:8px;" onclick="closeAccPicker()">다 했어요</button>
-  </div>`;
-}
-function closeAccPicker(){ const ov=document.getElementById('accPick'); if(ov) ov.remove(); try{ if(currentPage==='activity') renderPage('activity'); }catch(e){} }
-function toggleCharAcc(k){
-  const nm=myRealName(); if(!nm) return;
-  const a=CHAR_ACC.find(x=>x.k===k); if(!a) return;
-  const lv=scoreToLevel(activityScore(nm)); if(a.lv>lv) return;
-  let ks=charAccKeys(nm);
-  if(ks.includes(k)) ks=ks.filter(x=>x!==k);
-  else { ks=ks.filter(x=>{ const b=CHAR_ACC.find(y=>y.k===x); return !b || b.p!==a.p; }); ks.push(k); }
-  if(!DATA.char_acc) DATA.char_acc={};
-  DATA.char_acc[statKey(nm)]=ks;
-  ROOT.child('char_acc').child(statKey(nm)).set(ks.length?ks:null);
-  openAccPicker();
-}
 // 활동현황에서 얼굴로 보여줄 '대표 레벨' (1,2,3,6,9,12,15,18,21,24,27,30)
 // 예) Lv4·5 회원 → 빨강 대표(Lv6) 얼굴, Lv7·8 → 주황 대표(Lv9) …
 const MILESTONE_FACE_LEVELS=[1,2,3,6,9,12,15,18,21,24,27,30];
@@ -5360,7 +5270,6 @@ const DEFAULT={
   quiz_records:[],
   quiz_archive:{},
   mvp_votes:{},
-  char_acc:{},
   mvp_settings:{},
   mvp_awards:{},
   mvp_warn:{},
@@ -5642,7 +5551,6 @@ ROOT.on('value',snap=>{
     quiz_records:(Array.isArray(v.quiz_records)?v.quiz_records:[]),
     quiz_archive:(v.quiz_archive&&typeof v.quiz_archive==='object'?v.quiz_archive:{}),
     mvp_votes:(v.mvp_votes&&typeof v.mvp_votes==='object'?v.mvp_votes:{}),
-    char_acc:(v.char_acc&&typeof v.char_acc==='object'?v.char_acc:{}),
     mvp_settings:(v.mvp_settings&&typeof v.mvp_settings==='object'?v.mvp_settings:{}),
     mvp_awards:(v.mvp_awards&&typeof v.mvp_awards==='object'?v.mvp_awards:{}),
     mvp_warn:(v.mvp_warn&&typeof v.mvp_warn==='object'?v.mvp_warn:{}),
@@ -11102,14 +11010,13 @@ function pageActivity(){
       <div class="lc-inner">
         <div class="lc-front" onclick="flipLvCard(${rank})">
           ${crown}
-          <div class="lv-face">${charFaceHtml(m.name,lv,72)}</div>
+          <div class="lv-face">${levelFace(lv,72)}</div>
           <div class="lv-name">${esc(shownName)}</div>
           <div class="lv-badge">${levelName(lv)}</div>
           ${mvpBadge(m.name)}
           <div class="lv-bar"><div class="lv-bar-in" style="width:${info.next?Math.round((1-info.need/LEVEL_STEP)*100):100}%;"></div></div>
           <div class="lv-score">${(+m.score.toFixed(1))}점${info.next?` · 다음 레벨까지 ${(+info.need.toFixed(1))}점`:' · 최고 레벨!'}</div>
           <div class="lv-fliphint lv-rank">${rankLabel}</div>
-          ${isMe?`<button type="button" class="cacc-btn" onclick="event.stopPropagation();openAccPicker()">🎒 꾸미기</button>`:''}
         </div>
         <div class="lc-back" onclick="flipLvCard(${rank})">${activityCardBackHtml(rank)}</div>
       </div>
@@ -11120,7 +11027,6 @@ function pageActivity(){
   const guide=`<div class="lv-guide">
     <b>🎮 레벨은 이렇게 올라가요!</b> 활동할 때마다 점수가 쌓이고, 50점마다 레벨이 올라요. <b>총 30레벨</b>까지 있어요!<br>
     <span style="font-size:12px;color:#567;">⚽ 출석 10점 · 🌱 성장 과제 완료 10점 · 🏆 베스트 투표 3점 · 🎯 퀴즈 정답 2점 · 접속 5점(하루 1회) · 영상 보기 3점 · 파도스냅 3점 · QnA 2점 · 일촌평·댓글 1점</span><br>
-    <span style="font-size:12px;color:#2176a8;font-weight:700;">🎒 레벨이 오르면 캐릭터 꾸미기 아이템(리본·모자·선글라스·왕관 등 12가지)이 하나씩 열려요. 내 카드의 「꾸미기」를 눌러 달아 보세요!</span><br>
     <span style="font-size:12px;color:#e0699a;font-weight:700;">🎁 10·20·30레벨 달성하면 회장님이 사비를 털어 준비한 소정의 상품이 있어요! (선착순 한정)</span>
     <div class="lv-guide-faces">
       ${MILESTONE_FACE_LEVELS.map(l=>`<span class="lv-guide-face">${levelFace(l,48)}<br><span style="font-size:10px;color:#8aa;">Lv.${l}</span></span>`).join('')}
