@@ -7715,17 +7715,17 @@ function teamOverviewHtml(){
   const wk=worst?worst.k:'';
   let trainRec='';
   if(['상황 인지','콜 타이밍','수비 전환','대인수비','수비집중력','백코트 적극성'].indexOf(wk)>=0){
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 팀 공통 약점이야. <b>공격vs수비 훈련</b>으로 수비 자리잡기와 "내려와/붙어" 콜을 반복하자. 멈춤 지시 후 위치 설명을 곁들이면 초보도 이해가 빨라.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 팀 공통 약점이야. <b>공격vs수비 훈련</b>으로 수비 자리잡기와 "내려와/붙어" 콜을 반복하자. 멈춤 지시 후 위치 설명을 곁들이면 초보도 이해가 빨라.`;
   }else if(['짧은패스','정확도','원터치 패스','시야','패스 스피드'].indexOf(wk)>=0){
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 약해. <b>파라패스+트래핑패스, 패스 후 자리이동</b> 드릴로 "쉬운 곳에 먼저" 습관을 들이자.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 약해. <b>파라패스+트래핑패스, 패스 후 자리이동</b> 드릴로 "쉬운 곳에 먼저" 습관을 들이자.`;
   }else if(['볼컨트롤','드리블','발바닥 컨트롤','민첩성','볼 간수','인사이드 터치','아웃사이드 터치'].indexOf(wk)>=0){
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 약해. <b>로테이션 몸풀기</b>(8자 드리블, 발바닥 터치, 사이드 스텝)로 볼 마스터리를 반복하자.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 약해. <b>로테이션 몸풀기</b>(8자 드리블, 발바닥 터치, 사이드 스텝)로 볼 마스터리를 반복하자.`;
   }else if(['체력','스피드','가속력','몸싸움'].indexOf(wk)>=0){
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 약해. <b>가로 러닝, 1분 싸이클링, 지그재그 스텝</b>으로 호흡과 순발력을 끌어올리자.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 약해. <b>가로 러닝, 1분 싸이클링, 지그재그 스텝</b>으로 호흡과 순발력을 끌어올리자.`;
   }else if(['결정력','위치선정'].indexOf(wk)>=0){
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 약해. <b>파포스트 침투 + 2터치 슈팅</b> 드릴로 골 결정력을 높이자.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 약해. <b>파포스트 침투 + 2터치 슈팅</b> 드릴로 골 결정력을 높이자.`;
   }else{
-    trainRec=`<b>${wk}</b>${josa(wk,'이','가')} 팀 약점이야. 관련 기본 드릴을 반복 훈련으로 넣자.`;
+    trainRec=`<b>${wk}</b>${josa(wk,'이','가').slice(String(wk).length)} 팀 약점이야. 관련 기본 드릴을 반복 훈련으로 넣자.`;
   }
   return `<div class="px-dash">
     <div class="tov-top">
