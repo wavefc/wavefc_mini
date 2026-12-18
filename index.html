@@ -2714,7 +2714,7 @@ function mvpMonthOf(sk){ const p=String(sk).split('-'); return p[0]+'-'+p[1]; }
 function mvpSessLabel(sk){ const p=String(sk).split('-'); return p[1]+'/'+p[2]; }
 function mvpOpenTs(sk){ const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2],MVP_OPEN_HOUR-9,0,0); }
 // (0828_51) 회장님 요청으로 마감을 따로 늘린 훈련 (한국시간)
-const MVP_DEADLINE_OVERRIDE={'2026-12-15':'2026-12-17T18:00:00+09:00'};
+const MVP_DEADLINE_OVERRIDE={'2026-12-15':'2026-12-19T18:00:00+09:00'};
 function mvpDeadlineTs(sk){
   const o=MVP_DEADLINE_OVERRIDE[sk]; if(o) return Date.parse(o);
   const p=String(sk).split('-').map(Number); return Date.UTC(p[0],p[1]-1,p[2]+1,MVP_DEADLINE_HOUR-9,0,0);
