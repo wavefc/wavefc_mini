@@ -1967,6 +1967,18 @@ body .mvp-home.who .mvp-btn{padding:3px 10px;font-size:12px;flex:none;}
 .mvp-who-tabs{display:flex;gap:6px;margin:6px 0;}
 .mvp-who-tabs span{flex:1;text-align:center;padding:5px 0;border:2px solid #b9cfe0;cursor:pointer;font-size:12px;}
 .mvp-who-tabs span.on{border-color:#1a3a5c;background:#fff4c2;font-weight:800;}
+
+/* (0828_66) 스탯: 내 칭찬 기록 */
+.mvp-hist{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fffdf3;padding:8px 10px;margin:0 0 12px;font-size:12px;color:#2a3d4d;}
+.mvp-hist-h{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:#1a3a5c;}
+.mvp-hist-h span{font-size:12px;}
+.mvp-hist-top{font-size:11px;color:#5a7080;margin:3px 0 2px;}
+.mvp-hist-m{font-weight:800;color:#1a3a5c;border-bottom:1px solid #1a3a5c;margin:8px 0 2px;padding-bottom:2px;display:flex;justify-content:space-between;}
+.mvp-hist-m span{font-weight:400;}
+.mvp-hist-r{display:grid;grid-template-columns:38px 30px 1fr;gap:4px;padding:4px 0;border-bottom:1px dashed #e3ebf1;line-height:1.45;}
+.mvp-hist-r .d{color:#5a7080;}
+.mvp-hist-r .c{font-weight:800;color:#1a3a5c;}
+.mvp-hist-r .g{color:#3d8a2f;font-size:11px;}
 </style>
 </head>
 <body class="bg-grid">
@@ -2955,6 +2967,7 @@ function mvpOpenMine(){
       ${mvpBadge(my)}
       ${pend?`<div class="mvp-box2">⏳ ${mvpSessLabel(pend)} 훈련 피드백은 투표가 끝나는 ${mvpDeadlineLabel(pend)} 뒤에 열려요.</div>`:''}
       ${mvpFeedbackHtml(R,'아직 받은 칭찬이 없어요. 다음 훈련에서 동료를 먼저 칭찬해 볼까요? 😊')}
+      ${isApproved()?`<div style="text-align:right;margin-top:10px;"><span class="mvp-link" onclick="mvpCloseVote();go('rule')">📊 훈련별 기록 보기 →</span></div>`:''}
     </div></div>`;
   document.body.appendChild(ov);
 }
@@ -3033,6 +3046,44 @@ function mvpCheckReminder(){
       </div></div>`;
     document.body.appendChild(ov);
   }catch(e){}
+}
+
+// ---------- (0828_66) 스탯 페이지: 내 칭찬 기록 (훈련별로 쌓임, 이름 없이) ----------
+function mvpHistoryHtml(){
+  try{
+    const my=mvpMyAttName(); if(!my) return '';
+    const all=DATA.mvp_votes||{};
+    const n=k=>{ const p=String(k).split('-').map(Number); return p[0]*10000+p[1]*100+p[2]; };
+    const top=o=>Object.keys(o).sort((a,b)=>o[b]-o[a]);
+    const rows=[], total={};
+    let sum=0;
+    Object.keys(all).filter(mvpIsClosed).sort((a,b)=>n(b)-n(a)).forEach(sk=>{
+      const R=mvpReceived(my,sk);
+      if(!R.best&&!R.grow) return;
+      sum+=R.best;
+      Object.keys(R.reasons).forEach(r=>{ total[r]=(total[r]||0)+R.reasons[r]; });
+      rows.push({sk,R});
+    });
+    let h=`<div class="mvp-hist"><div class="mvp-hist-h"><b>💌 내 칭찬 기록</b><span>누적 ⭐ <b>${sum}</b></span></div>`;
+    if(!rows.length){
+      return h+`<div class="mvp-note" style="margin:4px 0 0;">아직 받은 칭찬이 없어요. 훈련 뒤 투표가 끝나면 여기에 쌓여요 😊</div></div>`;
+    }
+    const t=top(total).slice(0,3);
+    if(t.length) h+=`<div class="mvp-hist-top">많이 받은 칭찬 · ${t.map(r=>esc(r)+' ×'+total[r]).join(' · ')}</div>`;
+    let lastM='';
+    rows.forEach(({sk,R})=>{
+      const m=mvpMonthOf(sk);
+      if(m!==lastM){
+        lastM=m;
+        const ms=rows.filter(x=>mvpMonthOf(x.sk)===m).reduce((a,x)=>a+x.R.best,0);
+        h+=`<div class="mvp-hist-m">${Number(m.split('-')[1])}월 <span>⭐ ${ms}</span></div>`;
+      }
+      const rs=top(R.reasons).map(r=>esc(r)+(R.reasons[r]>1?' ×'+R.reasons[r]:'')).join(' · ');
+      const tips=top(R.tips).map(x=>`<div class="g">🌱 ${esc(x)}</div>`).join('');
+      h+=`<div class="mvp-hist-r"><span class="d">${mvpSessLabel(sk)}</span><span class="c">⭐${R.best}</span><div class="b">${rs||'<span style="color:#9aa;">-</span>'}${tips}</div></div>`;
+    });
+    return h+`<div class="mvp-note" style="margin:4px 0 0;">🔒 누가 줬는지는 보이지 않아요 · 투표가 끝난 훈련만 나와요</div></div>`;
+  }catch(e){ return ''; }
 }
 
 // ---------- (0828_65) 회장 전용: 누가 누구를 뽑았나 ----------
@@ -8156,7 +8207,7 @@ function pageRule(){
       </div>`;
   }
   // 스탯/순위 페이지 = 스탯 대시보드만 (풋살력테스트·규칙은 별도 게시판으로 이동)
-  return `<div class="page-h">📊 스탯 / 순위</div>${statRankSection()}`;
+  return `<div class="page-h">📊 스탯 / 순위</div>${mvpHistoryHtml()}${statRankSection()}`;
 }
 // 풋살규칙 게시판 (풋살력 테스트 + 풋살 규칙) — 관리자 전용
 function pageFutsalRule(){
