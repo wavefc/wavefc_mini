@@ -9952,6 +9952,10 @@ function pageAttend(){
     const cells=sessions.map((s,si)=>{
       const state=stateOf(s);
       const nameJs=name.replace(/'/g,"\\'");
+      // (0828_76) 예정일에 미리 입력한 칸은 표시만 보여줌(출석률 계산은 그날이 돼야 들어감)
+      if(attIsFuture(s) && state!=='PRE' && s.present && s.present[name]!==undefined){
+        return `<td ${isExec?`style="cursor:pointer;" onclick="openAttPick(${idxMap[si]},'${nameJs}',false)"`:''}>${markHtml(state)}</td>`;
+      }
       if(!attChecked(s) && state!=='PRE'){
         return `<td class="att-unchk" ${isExec?`style="cursor:pointer;" onclick="openAttPick(${idxMap[si]},'${nameJs}',false)"`:''}>·</td>`;
       }
