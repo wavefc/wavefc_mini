@@ -2680,6 +2680,7 @@ const MVP_DEFAULT_BEST=['패스가 좋아요','분위기를 밝게 해줘요','�
 const MVP_DEFAULT_WORST_ITEMS=[
   {r:'플레이가 거칠어요', tip:'몸싸움을 조금만 부드럽게 해 볼까요? 부딪혔다면 먼저 "괜찮아요?" 한마디!'},
   {r:'개인플레이가 심해요', tip:'공을 한 번 더 나눠 주면 팀이 더 살아나요.'},
+  {r:'패스를 잘 안 해요', tip:'가까운 동료가 비어 있으면 먼저 한 번 패스해 봐요. 주고 다시 받으면 더 쉬워져요.'},
   {r:'지시가 심해요', tip:'지시 대신 "좋아!" 한마디를 먼저 해 볼까요?'},
   {r:'수비를 안 해요', tip:'공을 뺏기면 골대로 가는 길부터 같이 막아 줘요.'},
   {r:'의욕이 없어요', tip:'한 번 뛰었는데 공이 안 와도, 다른 빈자리로 한 번 더 움직여 봐요.'},
@@ -2789,7 +2790,7 @@ function mvpHomeCard(){
       const sk=mvpSessKey(s); const done=!!mvpMyVote(sk);
       h+=`<div class="mvp-home${done?' done':''}">
         <div class="mvp-home-t">${done?'✅':'🏆'} ${mvpSessLabel(sk)} 베스트 플레이어 투표${done?' 완료!':''}</div>
-        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 누가 뽑았는지는 회장만 볼 수 있어요'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
+        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 익명'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
         <button class="mvp-btn${done?' ghost':''}" onclick="mvpOpenVote('${sk}')">${done?'수정하기':'▶ 투표하기'}</button>
       </div>`;
     });
@@ -2869,7 +2870,7 @@ function mvpRenderVote(){
       <div class="mvp-note" style="margin:-4px 0 6px;">받는 사람에게는 '${MVP_GROW_NAME}'로, 다음에 해 볼 행동 문구로 부드럽게 전해져요.</div>
       <select class="mvp-sel" onchange="mvpSetWorst(this.value)">${wOpts}</select>
       ${wChips}
-      <div class="mvp-note">🔒 누가 누구를 뽑았는지는 <b>회장만</b> 볼 수 있고, 다른 회원에게는 보이지 않아요. 결과는 마감(${mvpDeadlineLabel(D.sk)}) 뒤에 이름 없이 모아서 전해져요.</div>
+      <div class="mvp-note">🔒 누가 누구를 뽑았는지는 다른 회원에게 보이지 않아요. 결과는 마감(${mvpDeadlineLabel(D.sk)}) 뒤에 이름 없이 모아서 전해져요.</div>
       <button class="mvp-btn" style="width:100%;margin-top:10px;" onclick="mvpSubmit()">${D.edit?'수정 완료':'투표 완료'}</button>
       <div class="mvp-note" style="text-align:center;">⏰ 마감 ${mvpDeadlineLabel(D.sk)} · 마감 전까지 수정 가능</div>
     </div></div>`;
