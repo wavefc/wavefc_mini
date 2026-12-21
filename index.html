@@ -1979,6 +1979,10 @@ body .mvp-home.who .mvp-btn{padding:3px 10px;font-size:12px;flex:none;}
 .mvp-hist-r .d{color:#5a7080;}
 .mvp-hist-r .c{font-weight:800;color:#1a3a5c;}
 .mvp-hist-r .g{color:#3d8a2f;font-size:11px;}
+
+/* (0828_74) 투표 내역 익명 보기 버튼 */
+.mvp-who-bar{display:flex;justify-content:space-between;align-items:center;gap:6px;margin:0 0 4px;}
+.mvp-who-bar .mvp-btn{padding:3px 8px;font-size:11px;flex:none;box-shadow:1px 1px 0 #1a3a5c;}
 </style>
 </head>
 <body class="bg-grid">
@@ -2814,7 +2818,7 @@ function mvpHomeCard(){
       const sk=mvpSessKey(s); const done=!!mvpMyVote(sk);
       h+=`<div class="mvp-home${done?' done':''}">
         <div class="mvp-home-t">${done?'✅':'🏆'} ${mvpSessLabel(sk)} 베스트 플레이어 투표${done?' 완료!':''}</div>
-        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 3명을 뽑아주세요 · 익명'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
+        <div class="mvp-home-s">${done?'마감 전까지 수정할 수 있어요':'함께 뛴 동료 1~3명을 뽑아주세요 · 익명'}<br>⏰ 마감 ${mvpDeadlineLabel(sk)} (${mvpLeftLabel(sk)})</div>
         <button class="mvp-btn${done?' ghost':''}" onclick="mvpOpenVote('${sk}')">${done?'수정하기':'▶ 투표하기'}</button>
       </div>`;
     });
@@ -2887,7 +2891,7 @@ function mvpRenderVote(){
   ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
     <div class="mvp-box-h"><span>🏆 ${mvpSessLabel(D.sk)} 베스트 플레이어</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
     <div class="mvp-box-b">
-      <div class="mvp-step">1. 오늘 빛났던 동료 <b>${D.need}명</b>을 눌러주세요 (${D.order.length}/${D.need})</div>
+      <div class="mvp-step">1. 오늘 빛났던 동료를 <b>${D.need>1?'1~'+D.need+'명':'1명'}</b> 눌러주세요 (${D.order.length}/${D.need})</div>
       <div class="mvp-names">${names}</div>
       ${picked}
       <div class="mvp-step" style="margin-top:14px;">2. ${MVP_WORST_NAME} <span style="font-weight:400;color:#7a8a99;">(선택)</span></div>
@@ -2931,7 +2935,7 @@ function mvpSubmit(){
   const D=_mvpDraft; if(!D) return;
   const my=mvpMyAttName(); if(!my||!isMember()) return alert('로그인한 회원만 투표할 수 있어요.');
   if(Date.now()>=mvpDeadlineTs(D.sk)) return alert('투표가 마감됐어요.');
-  if(D.order.length<D.need) return alert('베스트 플레이어 '+D.need+'명을 모두 골라주세요.');
+  if(D.order.length<1) return alert('베스트 플레이어를 1명 이상 골라주세요.');
   for(const n of D.order){ if(!(D.best[n]||[]).length) return alert(n+' 님을 뽑은 이유를 1개 이상 눌러주세요.'); }
   if(D.worst.to && !D.worst.r.length) return alert('아쉬워요 이유를 1개 이상 눌러주세요. (없으면 \'이번엔 없어요\'를 골라주세요)');
   const rec={best:D.order.map(n=>({to:n,r:D.best[n].slice()})), worst:D.worst.to?{to:D.worst.to,r:D.worst.r.slice()}:null, ts:Date.now()};
@@ -3112,7 +3116,7 @@ function mvpHistoryHtml(){
 }
 
 // ---------- (0828_65) 회장 전용: 누가 누구를 뽑았나 ----------
-let _mvpWhoSk='', _mvpWhoBy='from';
+let _mvpWhoSk='', _mvpWhoBy='from', _mvpWhoAnon=false;
 function mvpWhoKeys(){ return mvpAdminSessionKeys().filter(k=>Object.keys(mvpVotesOf(k)).length); }
 function mvpWhoCard(){
   if(!skillCanRate()) return '';
@@ -3120,29 +3124,33 @@ function mvpWhoCard(){
   return `<div class="mvp-home who"><span><b>🔍 ${mvpSessLabel(k)} 투표 내역</b> <small>${Object.keys(mvpVotesOf(k)).length}명 투표 · 회장만 보여요</small></span>
     <button class="mvp-btn ghost" onclick="mvpOpenWho('${k}')">보기</button></div>`;
 }
+function mvpWhoAnon(on){ _mvpWhoAnon=!!on; mvpOpenWho(_mvpWhoSk); }
 function mvpOpenWho(sk,by){
   if(!skillCanRate()) return alert('회장님만 볼 수 있어요.');
   const ks=mvpWhoKeys(); if(!ks.length) return alert('아직 투표가 없어요.');
   _mvpWhoSk=ks.includes(sk)?sk:ks[0]; if(by) _mvpWhoBy=by;
   const k=_mvpWhoSk, vs=mvpVotesOf(k), ko=(a,b)=>a.localeCompare(b,'ko');
   const rs=r=>(r||[]).length?` <small>${r.map(esc).join(', ')}</small>`:'';
-  const list=Object.keys(vs).map(vk=>({who:mvpDec(vk),v:vs[vk]||{}})).sort((a,b)=>ko(a.who,b.who));
+  const A=_mvpWhoAnon;
+  let list=Object.keys(vs).map(vk=>({who:mvpDec(vk),v:vs[vk]||{},vk})).sort((a,b)=>ko(a.who,b.who));
+  if(A) list=list.slice().sort((a,b)=>(a.v.ts||0)-(b.v.ts||0)).map((x,i)=>({who:'투표 '+(i+1),v:x.v})); // 익명: 이름 대신 번호(투표한 순서)
   let body='';
   if(_mvpWhoBy==='from'){
     body=list.map(x=>`<div class="mvp-who"><div class="mvp-who-n">${esc(x.who)}</div><div>${(x.v.best||[]).filter(Boolean).map(b=>`<div>⭐ <b>${esc(b.to)}</b>${rs(b.r)}</div>`).join('')}${x.v.worst&&x.v.worst.to?`<div class="w">🌱 <b>${esc(x.v.worst.to)}</b>${rs(x.v.worst.r)}</div>`:''}</div></div>`).join('');
   }else{
     const g={}; const add=(to,t,who,r)=>{ g[to]=g[to]||{b:[],w:[]}; g[to][t].push({who,r}); };
     list.forEach(x=>{ (x.v.best||[]).forEach(b=>{ if(b&&b.to) add(b.to,'b',x.who,b.r); }); if(x.v.worst&&x.v.worst.to) add(x.v.worst.to,'w',x.who,x.v.worst.r); });
-    body=Object.keys(g).sort((a,b)=>g[b].b.length-g[a].b.length||ko(a,b)).map(n=>`<div class="mvp-who"><div class="mvp-who-n">${esc(n)}<small>⭐${g[n].b.length}${g[n].w.length?' 🌱'+g[n].w.length:''}</small></div><div>${g[n].b.map(o=>`<div>⭐ <b>${esc(o.who)}</b>${rs(o.r)}</div>`).join('')}${g[n].w.map(o=>`<div class="w">🌱 <b>${esc(o.who)}</b>${rs(o.r)}</div>`).join('')}</div></div>`).join('');
+    body=Object.keys(g).sort((a,b)=>g[b].b.length-g[a].b.length||ko(a,b)).map(n=>`<div class="mvp-who"><div class="mvp-who-n">${esc(n)}<small>⭐${g[n].b.length}${g[n].w.length?' 🌱'+g[n].w.length:''}</small></div><div>${g[n].b.map(o=>`<div>⭐ ${A?'':`<b>${esc(o.who)}</b>`}${A?(o.r||[]).map(esc).join(', ')||'-':rs(o.r)}</div>`).join('')}${g[n].w.map(o=>`<div class="w">🌱 ${A?'':`<b>${esc(o.who)}</b>`}${A?(o.r||[]).map(esc).join(', ')||'-':rs(o.r)}</div>`).join('')}</div></div>`).join('');
   }
   let ov=document.getElementById('mvpVoteOverlay'); if(ov) ov.remove();
   ov=document.createElement('div'); ov.id='mvpVoteOverlay'; ov.className='mvp-ov'; ov.onclick=mvpCloseVote;
   ov.innerHTML=`<div class="mvp-box" onclick="event.stopPropagation()">
-    <div class="mvp-box-h"><span>🔍 누가 누구를 뽑았나</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
+    <div class="mvp-box-h"><span>${A?'🏆 '+mvpSessLabel(k)+' 투표 결과 (익명)':'🔍 누가 누구를 뽑았나'}</span><span style="cursor:pointer;" onclick="mvpCloseVote()">✕</span></div>
     <div class="mvp-box-b">
       <select class="mvp-sel" onchange="mvpOpenWho(this.value)">${ks.map(x=>`<option value="${x}"${x===k?' selected':''}>${x.replace(/-/g,'.')} · ${Object.keys(mvpVotesOf(x)).length}명 투표</option>`).join('')}</select>
       <div class="mvp-who-tabs"><span class="${_mvpWhoBy==='from'?'on':''}" onclick="mvpOpenWho('${k}','from')">뽑은 사람별</span><span class="${_mvpWhoBy==='to'?'on':''}" onclick="mvpOpenWho('${k}','to')">받은 사람별</span></div>
-      <div class="mvp-note" style="margin:0 0 4px;">⭐ 베스트 · 🌱 ${MVP_WORST_NAME}</div>
+      <div class="mvp-who-bar"><span class="mvp-note" style="margin:0;">⭐ 베스트 · 🌱 ${MVP_WORST_NAME}${A?' · 투표한 사람 이름은 숨겼어요':''}</span>
+        <button class="mvp-btn ghost" onclick="mvpWhoAnon(${A?0:1})">${A?'👤 이름 보기':'🙈 익명으로 보기'}</button></div>
       ${body}
     </div></div>`;
   document.body.appendChild(ov);
@@ -3261,7 +3269,7 @@ function mvpCopyRemind(sk){
   const done=new Set(Object.keys(mvpVotesOf(sk)).map(mvpDec));
   const notYet=mvpPresent(s).filter(n=>mvpUserKeyOf(n)&&!done.has(n));
   const txt='🏆 [WAVE FC] '+mvpSessLabel(sk)+' 베스트 플레이어 투표가 '+mvpDeadlineLabel(sk)+'에 마감돼요!\n'
-    +'아직 안 한 분: '+notYet.join(', ')+'\n함께 뛴 동료 3명에게 칭찬을 남겨주세요 💙\n👉 '+MVP_SITE_URL;
+    +'아직 안 한 분: '+notYet.join(', ')+'\n함께 뛴 동료 1~3명에게 칭찬을 남겨주세요 💙\n👉 '+MVP_SITE_URL;
   const fallback=()=>prompt('아래 문구를 길게 눌러 복사해서 단톡방에 붙여 넣어 주세요.',txt);
   try{ navigator.clipboard.writeText(txt).then(()=>alert('복사했어요! 단톡방에 붙여 넣어 주세요.\n\n'+txt),fallback); }catch(e){ fallback(); }
 }
