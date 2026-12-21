@@ -3121,7 +3121,7 @@ function mvpWhoKeys(){ return mvpAdminSessionKeys().filter(k=>Object.keys(mvpVot
 function mvpWhoCard(){
   if(!skillCanRate()) return '';
   const k=mvpWhoKeys()[0]; if(!k) return '';
-  return `<div class="mvp-home who"><span><b>🔍 ${mvpSessLabel(k)} 투표 내역</b> <small>${Object.keys(mvpVotesOf(k)).length}명 투표 · 회장만 보여요</small></span>
+  return `<div class="mvp-home who"><span><b>🔍 ${mvpSessLabel(k)} 투표 내역</b> <small>${Object.keys(mvpVotesOf(k)).length}명 투표</small></span>
     <button class="mvp-btn ghost" onclick="mvpOpenWho('${k}')">보기</button></div>`;
 }
 function mvpWhoAnon(on){ _mvpWhoAnon=!!on; mvpOpenWho(_mvpWhoSk); }
@@ -3149,7 +3149,7 @@ function mvpOpenWho(sk,by){
     <div class="mvp-box-b">
       <select class="mvp-sel" onchange="mvpOpenWho(this.value)">${ks.map(x=>`<option value="${x}"${x===k?' selected':''}>${x.replace(/-/g,'.')} · ${Object.keys(mvpVotesOf(x)).length}명 투표</option>`).join('')}</select>
       <div class="mvp-who-tabs"><span class="${_mvpWhoBy==='from'?'on':''}" onclick="mvpOpenWho('${k}','from')">뽑은 사람별</span><span class="${_mvpWhoBy==='to'?'on':''}" onclick="mvpOpenWho('${k}','to')">받은 사람별</span></div>
-      <div class="mvp-who-bar"><span class="mvp-note" style="margin:0;">⭐ 베스트 · 🌱 ${MVP_WORST_NAME}${A?' · 투표한 사람 이름은 숨겼어요':''}</span>
+      <div class="mvp-who-bar"><span class="mvp-note" style="margin:0;">⭐ 베스트 · 🌱 ${MVP_WORST_NAME}</span>
         <button class="mvp-btn ghost" onclick="mvpWhoAnon(${A?0:1})">${A?'👤 이름 보기':'🙈 익명으로 보기'}</button></div>
       ${body}
     </div></div>`;
