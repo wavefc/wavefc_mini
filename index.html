@@ -3642,12 +3642,28 @@ function homeQuizRankHtml(){
     return `<div class="home-card hqr" onclick="go('quiz')"><div class="home-card-h">🎯 퀴즈 랭킹 <small>정답률 ›</small></div>${top}${mine}</div>`;
   }catch(e){ return ''; }
 }
+function homeAttChip(){
+  try{
+    const nm=isMember()?mvpMyAttName():''; if(!nm) return '';
+    const m=(DATA.roster||[]).find(r=>r&&r.name===nm); if(!m||memStatus(m)==='honor') return '';
+    const all=sortAttendance(DATA.attendance||[]).filter(attSessCounts);
+    const mine=attCalcStatsFor([m], all).stats[0]; if(!mine) return '';
+    const mk=all.length?attMonthKey(all[all.length-1].date):'';
+    const cur=mk?attCalcStatsFor([m], all.filter(s=>attMonthKey(s.date)===mk)).stats[0]:null;
+    const mon=mk?parseInt(mk.split('-')[1],10):0;
+    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기">✅ 출석 <b>${mine.rate}%</b>${cur?` · ${mon}월 <b>${cur.rate}%</b>`:''}</div>`;
+  }catch(e){ return ''; }
+}
 function homeNoticeLine(){
+  let nt='';
   try{
     const ns=(DATA.notices||[]).filter(n=>n&&n.ts&&(!n.secret||isMember())).sort((a,b)=>(b.ts||0)-(a.ts||0));
-    const n=ns[0]; if(!n||Date.now()-n.ts>7*86400000) return '';
-    return `<div class="home-notice" onclick="go('notice')">📢 새 공지 · ${esc(n.title||'공지사항')} ›</div>`;
-  }catch(e){ return ''; }
+    const n=ns[0];
+    if(n && Date.now()-n.ts<=7*86400000) nt=`<div class="home-notice" onclick="go('notice')">📢 새 공지 · ${esc(n.title||'공지사항')} ›</div>`;
+  }catch(e){}
+  const att=homeAttChip();
+  if(!nt && !att) return '';
+  return `<div class="home-noticerow${nt?'':' only-att'}">${nt}${att}</div>`;
 }
 // 지금 해야 할 일이 있는지(투표·피드백·레벨 기록)
 function homeHasTodo(){
@@ -3694,6 +3710,17 @@ function pageHome(){
   .home-dday-other{background:#f5c518;color:#1a3a5c;font-weight:800;padding:0 4px;}
   .home-empty{border:2px dashed #b9cfe0;padding:10px 12px;margin:0 0 10px;font-size:13px;color:#4a6070;text-align:center;}
   .home-notice{border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#fff;padding:8px 12px;margin:0 0 10px;font-size:13px;color:#c0392b;font-weight:700;cursor:pointer;}
+  .att-search{border:2px solid #1a3a5c;background:#fff;padding:6px 8px;margin:0 0 8px;}
+  .att-search input{width:100%;box-sizing:border-box;font-size:14px;padding:6px 8px;border:1px solid #b9cfe0;border-radius:4px;}
+  .att-search-row{display:flex;justify-content:space-between;gap:6px;font-size:12.5px;padding:5px 2px 0;color:#1a3a5c;}
+  .att-search-row b{color:#1e8449;}
+  .att-search-row small{color:#8a99a6;font-size:11px;}
+  .att-search-n{font-weight:700;white-space:nowrap;}
+  .home-noticerow{display:flex;gap:6px;align-items:stretch;margin:0 0 10px;}
+  .home-noticerow.only-att{justify-content:flex-end;}
+  .home-noticerow .home-notice{flex:1;min-width:0;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .home-att{flex:0 0 auto;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;align-items:center;}
+  .home-att b{color:#1e8449;margin-left:2px;}
   .home-more-toggle{text-align:center;font-size:12px;color:#2176a8;cursor:pointer;padding:10px 0 4px;text-decoration:underline;}
   `;
   document.head.appendChild(st);
@@ -9720,6 +9747,61 @@ function attMonthLabel(key){
 // (0828_48) 출석일 판정: 날짜가 아직 안 왔으면 '예정', 한 명도 체크 안 됐으면 '체크 전' → 둘 다 출석 계산에서 뺌
 function attTodayKey(){ const d=new Date(); return d.getFullYear()*10000+(d.getMonth()+1)*100+d.getDate(); }
 function attIsFuture(s){ return !!s && attDateKey(s.date)>attTodayKey(); }
+// (0828_79) 출석 페이지 calcStats와 같은 계산(홈 출석률용)
+  function attCalcStatsFor(members, sessionList){
+    const attChecked=attSessCounts;
+    const stats=[]; let tO=0, tD=0;
+    members.forEach(m=>{
+      const hasPeriods=Array.isArray(m.rest_periods)&&m.rest_periods.length>0;
+      const isRest=memStatus(m)==='rest';
+      const joinKey=m.join?attDateKey(m.join):0;
+      let oCnt=0, denom=0, anyValid=false, pureO=0, pureD=0, hadRest=false, realO=0;
+      sessionList.forEach(s=>{
+        if(!attChecked(s)) return; // 체크 전 출석일 제외
+        const raw=(s.present&&s.present[m.name]);
+        const preJoin = joinKey && attDateKey(s.date)<joinKey;
+        let st;
+        if(preJoin){
+          if(raw==='E') st='E';   // 가입 전 체험은 출석 인정
+          else return;            // 그 외 가입 전은 제외
+        }
+        else if(hasPeriods && isRestingOnDate(m, s.date)){
+          // 날짜 단위 휴식: 명시 출석/부상/개인사정만 반영, 나머지는 R
+          if(raw===true) st='O';
+          else if(raw==='E') st='E';
+          else if(raw==='I') st='I';
+          else if(raw==='P') st='P';
+          else if(raw==='D') st='D';
+          else st='R';
+        }
+        else if(raw===true) st='O';
+        else if(raw==='E') st='E';
+        else if(raw==='A') st='A';
+        else if(raw==='R') st='R';
+        else if(raw==='I') st='I';
+        else if(raw==='P') st='P';
+        else if(raw==='D') st='D';
+        else if(raw===false||raw==='X') st='X';
+        else st=(hasPeriods?'X':(isRest?'R':'X'));
+        anyValid=true;
+        // 순수 출석률(옐로카드용): 휴식·부상·개인사정 모두 분모 제외
+        if(st!=='R' && st!=='I' && st!=='P'){ pureD++; if(st==='O'||st==='E') pureO++; }
+        if(st==='R'){ hadRest=true; return; } // 휴식 분모 제외
+        denom++;                    // 부상·개인사정 포함(0%)
+        if(st==='O'||st==='E') oCnt++;
+        if(st==='O') realO++;
+      });
+      // rest_periods 쓰는 멤버는 그 기간(달)에 denom>0이면 포함(복귀한 달). 레거시 rest는 제외.
+      const excludeAll = hasPeriods ? false : isRest;
+      if(anyValid && denom>0 && !excludeAll){
+        const rate=Math.round(oCnt/denom*100);
+        const pureRate=pureD?Math.round(pureO/pureD*100):null; // 평가할 순수 출석 없으면 null
+        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO});
+        tO+=oCnt; tD+=denom;
+      }
+    });
+    return {stats, teamRate: tD?Math.round(tO/tD*100):0};
+  }
 function attSessCounts(s){
   if(!s || attIsFuture(s)) return false;
   const p=s.present; return !!p && typeof p==='object' && Object.keys(p).length>0;
@@ -9783,6 +9865,34 @@ function monthTop6(monthKey){
   let pv=null, rk=0;
   top6.forEach((t,i)=>{ if(t.rate!==pv){ rk=i+1; pv=t.rate; } t._rank=rk; });
   return top6;
+}
+// (0828_79) 회장만: 이름으로 개인 출석률 찾기
+let _attSearchQ='';
+function attSearchBox(){
+  return `<div class="att-search"><input id="attSearchIn" type="search" placeholder="🔍 이름으로 출석률 찾기" value="${esc(_attSearchQ)}" oninput="attSearchRun(this.value)" autocomplete="off"><div id="attSearchOut">${attSearchResult(_attSearchQ)}</div></div>`;
+}
+function attSearchRun(q){
+  _attSearchQ=String(q||'');
+  const o=document.getElementById('attSearchOut'); if(o) o.innerHTML=attSearchResult(_attSearchQ);
+}
+function attSearchResult(q){
+  q=String(q||'').trim(); if(!q) return '';
+  try{
+    const list=(DATA.roster||[]).filter(m=>m&&m.name&&String(m.name).includes(q));
+    if(!list.length) return `<div class="att-search-row" style="color:#9aa6ae;">'${esc(q)}' 이름이 없어요</div>`;
+    const all=sortAttendance(DATA.attendance||[]).filter(attSessCounts);
+    const mk=all.length?attMonthKey(all[all.length-1].date):'';
+    const mon=mk?parseInt(mk.split('-')[1],10):0;
+    const monS=all.filter(s=>attMonthKey(s.date)===mk);
+    return list.slice(0,8).map(m=>{
+      const a=attCalcStatsFor([m], all).stats[0];
+      const c=attCalcStatsFor([m], monS).stats[0];
+      const st=memStatus(m)==='honor'?' <small>(명예)</small>':'';
+      const allTxt=a?`전체 <b>${a.rate}%</b> <small>(${a.oCnt}/${a.denom})</small>`:'전체 <b>-</b>';
+      const monTxt=c?`${mon}월 <b>${c.rate}%</b> <small>(${c.oCnt}/${c.denom})</small>`:`${mon}월 <b>-</b>`;
+      return `<div class="att-search-row"><span class="att-search-n">${esc(m.name)}${st}</span><span>${allTxt} · ${monTxt}</span></div>`;
+    }).join('');
+  }catch(e){ return ''; }
 }
 function pageAttend(){
   const mk=(l,sh)=>`<span class="mk-l">${l}</span><span class="mk-s">${sh}</span>`; // 0828_61 휴대폰 짧은 말
@@ -10176,6 +10286,7 @@ function pageAttend(){
   }
 
   return `<div class="att-skin game-skin"><div class="page-h" style="font-size:24px;">✅ 출석 현황</div>
+    ${skillCanRate()?attSearchBox():''}
     ${summaryCards}
     ${controls}
     ${monthNav}
