@@ -9736,7 +9736,7 @@ function monthTop6(monthKey){
     const hasPeriods=Array.isArray(m.rest_periods)&&m.rest_periods.length>0;
     const isRest=memStatus(m)==='rest';
     const joinKey=m.join?attDateKey(m.join):0;
-    let oCnt=0, denom=0, anyValid=false;
+    let oCnt=0, denom=0, anyValid=false, hadRest=false, realO=0;
     sessions.forEach(s=>{
       const raw=(s.present&&s.present[m.name]);
       const preJoin = joinKey && attDateKey(s.date)<joinKey;
@@ -9760,12 +9760,14 @@ function monthTop6(monthKey){
       else if(raw===false||raw==='X') st='X';
       else st=(hasPeriods?'X':(isRest?'R':'X'));
       anyValid=true;
-      if(st==='R') return;
+      if(st==='R'){ hadRest=true; return; }
       denom++;
       if(st==='O'||st==='E') oCnt++;
+      if(st==='O') realO++;
     });
     const excludeAll = hasPeriods ? false : isRest;
-    if(anyValid && denom>0 && !excludeAll){
+    // (0828_77) 그 달에 휴식이 한 번이라도 있으면 100%여도 TOP6에서 뺌. 체험만 있는 사람(정식 출석 0번)도 뺌
+    if(anyValid && denom>0 && !excludeAll && !hadRest && realO>0){
       stats.push({name:m.name, rate:Math.round(oCnt/denom*100), oCnt});
     }
   });
@@ -10013,7 +10015,7 @@ function pageAttend(){
       const hasPeriods=Array.isArray(m.rest_periods)&&m.rest_periods.length>0;
       const isRest=memStatus(m)==='rest';
       const joinKey=m.join?attDateKey(m.join):0;
-      let oCnt=0, denom=0, anyValid=false, pureO=0, pureD=0;
+      let oCnt=0, denom=0, anyValid=false, pureO=0, pureD=0, hadRest=false, realO=0;
       sessionList.forEach(s=>{
         if(!attChecked(s)) return; // 체크 전 출석일 제외
         const raw=(s.present&&s.present[m.name]);
@@ -10044,16 +10046,17 @@ function pageAttend(){
         anyValid=true;
         // 순수 출석률(옐로카드용): 휴식·부상·개인사정 모두 분모 제외
         if(st!=='R' && st!=='I' && st!=='P'){ pureD++; if(st==='O'||st==='E') pureO++; }
-        if(st==='R') return;        // 휴식 분모 제외
+        if(st==='R'){ hadRest=true; return; } // 휴식 분모 제외
         denom++;                    // 부상·개인사정 포함(0%)
         if(st==='O'||st==='E') oCnt++;
+        if(st==='O') realO++;
       });
       // rest_periods 쓰는 멤버는 그 기간(달)에 denom>0이면 포함(복귀한 달). 레거시 rest는 제외.
       const excludeAll = hasPeriods ? false : isRest;
       if(anyValid && denom>0 && !excludeAll){
         const rate=Math.round(oCnt/denom*100);
         const pureRate=pureD?Math.round(pureO/pureD*100):null; // 평가할 순수 출석 없으면 null
-        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD});
+        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO});
         tO+=oCnt; tD+=denom;
       }
     });
@@ -10068,7 +10071,8 @@ function pageAttend(){
   // 공동 순위 메달 부여 + TOP6 카드 HTML 생성 헬퍼
   const medalByRank=(r)=> r===1?'🥇':r===2?'🥈':r===3?'🥉':(r+'.');
   function makeTop6Html(stats){
-    const sorted=stats.slice().sort((a,b)=> b.rate-a.rate);
+    // (0828_77) 그 기간에 휴식이 한 번이라도 있으면 100%여도 TOP6에서 뺌
+    const sorted=stats.filter(t=>!t.hadRest && t.realO>0).sort((a,b)=> b.rate-a.rate);
     // 상위 6명 컷하되 6위와 동률은 모두 포함
     let top6=sorted.slice(0,6);
     if(sorted.length>6){
