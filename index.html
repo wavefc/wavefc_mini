@@ -3717,6 +3717,8 @@ function pageHome(){
   .att-search-row b{color:#1e8449;}
   .att-search-row small{color:#8a99a6;font-size:11px;}
   .att-search-n{font-weight:700;white-space:nowrap;}
+  .badge-status.badge-trial{background:#7b3fb5 !important;color:#fff !important;}
+  .member-card.is-trial .mc-front{border-color:#b99ad6 !important;}
   .home-noticerow{display:flex;gap:6px;align-items:stretch;margin:0 0 10px;}
   .home-noticerow.only-att{justify-content:flex-end;}
   .home-noticerow .home-notice{flex:1;min-width:0;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -9797,7 +9799,7 @@ function attIsFuture(s){ return !!s && attDateKey(s.date)>attTodayKey(); }
       if(anyValid && denom>0 && !excludeAll){
         const rate=Math.round(oCnt/denom*100);
         const pureRate=pureD?Math.round(pureO/pureD*100):null; // 평가할 순수 출석 없으면 null
-        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO});
+        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO, trial:!!m.trial});
         tO+=oCnt; tD+=denom;
       }
     });
@@ -10167,7 +10169,7 @@ function pageAttend(){
       if(anyValid && denom>0 && !excludeAll){
         const rate=Math.round(oCnt/denom*100);
         const pureRate=pureD?Math.round(pureO/pureD*100):null; // 평가할 순수 출석 없으면 null
-        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO});
+        stats.push({name:m.name, rate, oCnt, denom, pureRate, pureO, pureD, hadRest, realO, trial:!!m.trial});
         tO+=oCnt; tD+=denom;
       }
     });
@@ -10210,7 +10212,7 @@ function pageAttend(){
     : `<div style="font-size:12px;color:#9aa6ae;line-height:1.6;padding:4px 2px;">이번 달 3번째 훈련부터 순위가 공개돼요.<br>지금까지 ${latestSessions.length}번 진행했어요 (3번부터 표시).</div>`;
 
   // 삐용삐용 명단: 가장 최신 달의 순수 출석률(부상·개인사정·휴식 제외) 0~49% 멤버
-  const yellowList=latestStats.filter(t=> t.pureRate!=null && t.pureRate<50).sort((a,b)=> a.pureRate-b.pureRate);
+  const yellowList=latestStats.filter(t=> !t.trial && t.pureRate!=null && t.pureRate<50).sort((a,b)=> a.pureRate-b.pureRate);
   const yellowHtml = yellowList.length
     ? yellowList.map(t=>`<div class="att-list-row"><span>🚨 ${esc(maskAttName(t.name))}</span><b style="color:#d48806;" title="순수 출석률 ${t.pureRate}% (부상·개인사정·휴식 제외)">${t.pureO}/${t.pureD}</b></div>`).join('')
     : `<div style="font-size:12px;color:#9aa6ae;">해당 멤버가 없어요 👍</div>`;
@@ -10899,6 +10901,7 @@ function pageMember(){
     if(isExec){ cls='is-exec'; topBadge='<span class="badge-status badge-exec">'+(m.title?esc(m.title):'임원')+'</span>'; }
     else if(st==='honor'){ cls='is-honor'; topBadge='<span class="badge-status badge-honor">'+(m.title?esc(m.title):'명예회원')+'</span>'; }
     else if(st==='rest'){ cls='is-rest'; topBadge='<span class="badge-status badge-rest">휴식중</span>'; }
+    else if(m.trial){ cls='is-trial'; topBadge='<span class="badge-status badge-trial">체험</span>'; } // (0828_81)
     else { topBadge='<span class="badge-status badge-member">멤버</span>'; }
     // 아바타: 명예는 ★ 유니폼, 그 외는 번호(없으면 '-') 유니폼
     let av, avSmall;
@@ -10909,6 +10912,7 @@ function pageMember(){
     if(isExec) roleLabel = m.title?esc(m.title):'임원';
     else if(st==='honor') roleLabel='명예회원';
     else if(st==='rest') roleLabel='휴식 멤버';
+    else if(m.trial) roleLabel='체험';
     else roleLabel='WAVE';
     // 스탯(뒷면)
     const stats=getMemberStats(m.name);
