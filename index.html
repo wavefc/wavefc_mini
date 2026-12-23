@@ -368,6 +368,7 @@
     .cal-cell.has-diary{background:#f2f9ff;}
     .cal-diary-badge{font-size:14px;font-weight:800;color:#1a6899;background:#e3f0fa;border-radius:5px;padding:3px 7px;margin-top:3px;display:inline-block;cursor:pointer;line-height:1.3;}
     .cal-diary-badge:hover{background:#c9e3f5;}
+    body .cal-cell .cal-diary-badge{font-size:10px;font-weight:700;padding:1px 4px;margin-top:2px;border-radius:4px;white-space:nowrap;line-height:1.3;}
     .cal-diary-section{margin-top:8px;}
     /* 이벤트 카드: 글씨 확 작게, 세로로 쪼개지지 않게, 여백 최소화 */
     .cal-ev{font-size:8.5px !important;padding:2px 11px 2px 3px !important;line-height:1.25 !important;margin-bottom:1px !important;word-break:break-word !important;overflow-wrap:break-word !important;overflow:hidden;}
@@ -3651,7 +3652,7 @@ function homeAttChip(){
     const mk=all.length?attMonthKey(all[all.length-1].date):'';
     const cur=mk?attCalcStatsFor([m], all.filter(s=>attMonthKey(s.date)===mk)).stats[0]:null;
     const mon=mk?parseInt(mk.split('-')[1],10):0;
-    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기">✅ 출석 <b>${mine.rate}%</b>${cur?` · ${mon}월 <b>${cur.rate}%</b>`:''}</div>`;
+    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기"><span>✅ 출석 <b>${mine.rate}%</b></span>${cur?`<span>${mon}월 <b>${cur.rate}%</b></span>`:''}</div>`;
   }catch(e){ return ''; }
 }
 function homeNoticeLine(){
@@ -3719,7 +3720,7 @@ function pageHome(){
   .home-noticerow{display:flex;gap:6px;align-items:stretch;margin:0 0 10px;}
   .home-noticerow.only-att{justify-content:flex-end;}
   .home-noticerow .home-notice{flex:1;min-width:0;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .home-att{flex:0 0 auto;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;align-items:center;}
+  .home-att{flex:0 0 auto;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.35;font-size:11.5px;padding:3px 8px;}
   .home-att b{color:#1e8449;margin-left:2px;}
   .home-more-toggle{text-align:center;font-size:12px;color:#2176a8;cursor:pointer;padding:10px 0 4px;text-decoration:underline;}
   `;
