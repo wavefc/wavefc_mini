@@ -852,6 +852,7 @@
   .dos-log b{color:#1a6fc4;}
   .dos-sign{color:#8a7fd0;font-size:13px;font-weight:700;}
   .gt-score{font-size:11px;color:#8aa;font-weight:700;margin-left:4px;}
+  .gt-coach{background:#fff4e0;border:1.5px dashed #e5a100;border-radius:6px;padding:5px 8px;margin:4px 0;font-size:12.5px;color:#7a4b00;font-weight:700;line-height:1.5;}
   .gt-fb,.gt-point,.gt-game,.gt-pass{padding:7px 9px;background:#f6fbff;border-left:3px solid #9bc9e8;}
   .gt-point{background:#fff7ec;border-left-color:#e0a04a;}
   .gt-game{background:#eafaf0;border-left-color:#4fbf83;}
@@ -7641,6 +7642,7 @@ function growthTaskCard(stats,name){
   }
   const prog=taskProgress(main.key);
   const passed=prog>=3;
+  const coachNote=(active&&active.key===main.key&&active.note)?`<div class="gt-coach"><span class="gt-lbl">📣 감독 한마디</span>${esc(active.note)}</div>`:'';
   // 몇 번째 과제인지
   const hist=(DATA.member_task_history&&DATA.member_task_history[statKey(name)])||{};
   const doneCnt=Object.keys(hist).length;
@@ -7655,6 +7657,7 @@ function growthTaskCard(stats,name){
     const next=tasks.slice(0,3).filter(t=>t.key!==main.key).slice(0,2).map(t=>`<span class="gt-next-item">${t._label||t.key}</span>`).join(' · ');
     return `<div class="gt-card">
       <div class="gt-head">🔰 <b>${main._label||main.key}</b> ${taskNoBadge} <span class="gt-score">기본기부터 차근차근</span></div>
+      ${coachNote}
       <div class="gt-fb"><span class="gt-lbl">👀 피드백</span>지금은 어려운 기술보다 <b>기본기</b>가 먼저야. ${main._point||''} — 이것만 익혀도 경기가 훨씬 편해져. 조급해하지 말고 하나씩 가자!</div>
       <div class="gt-point"><span class="gt-lbl">🎯 핵심 포인트</span>${main._point||''}</div>
       <div class="gt-game"><span class="gt-lbl">⚽ 경기 미션</span>${main._game||''}</div>
@@ -7668,6 +7671,7 @@ function growthTaskCard(stats,name){
   const next=tasks.filter(t=>t.key!==main.key).slice(0,2).map(t=>`<span class="gt-next-item">${t.key} ${t.mine}</span>`).join(' · ');
   return `<div class="gt-card">
     <div class="gt-head">🔴 <b>${main.key}</b> ${taskNoBadge} <span class="gt-score">내 ${main.mine} · 기준 ${main.teamAvg}</span></div>
+    ${coachNote}
     <div class="gt-fb"><span class="gt-lbl">👀 피드백</span>${fb}</div>
     <div class="gt-point"><span class="gt-lbl">🎯 핵심 포인트</span>${info.point}</div>
     <div class="gt-game"><span class="gt-lbl">⚽ 경기 미션</span>${info.game}</div>
@@ -8022,6 +8026,7 @@ function memberTaskRows(){
         <span class="tov-ttask"><b>${esc(taskLabel)}</b>${taskGame?` — <span class="tov-tgame">${esc(taskGame)}</span>`:''}</span>
         <span class="tov-tdots">${dots}</span>
       </div>
+      ${(active&&active.note)?`<div class="tov-trow-bot">📣 ${esc(active.note)}</div>`:''}
       ${prevTask?`<div class="tov-trow-bot">이전 과제: ${esc(prevTask)}</div>`:''}
     </div>`;
   }).join('');
@@ -8133,6 +8138,7 @@ function adjTaskInfo(name,stats){
   return `<div class="adj-task-h">📝 현재 과제 <span class="adj-tasknum">${taskNo}번째</span></div>
     <div class="adj-task-name"><b>${esc(taskLabel)}</b> <span class="adj-task-val">내 ${stats[taskKey]||0}</span></div>
     ${taskGame?`<div class="adj-task-game">⚽ ${esc(taskGame)}</div>`:''}
+    ${(active&&active.note)?`<div class="adj-task-game">📣 ${esc(active.note)}</div>`:''}
     <div class="adj-task-prog">진행률 <span class="adj-dots">${dots}</span> <b>${prog}/3</b>${passed?' <span class="adj-up">✅ 통과</span>':''}</div>`;
 }
 // 조정 가이드: 이 선수의 과제와 연결해 어디를 올리면 좋은지
