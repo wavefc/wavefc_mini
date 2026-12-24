@@ -368,6 +368,8 @@
     .cal-cell.has-diary{background:#f2f9ff;}
     .cal-diary-badge{font-size:14px;font-weight:800;color:#1a6899;background:#e3f0fa;border-radius:5px;padding:3px 7px;margin-top:3px;display:inline-block;cursor:pointer;line-height:1.3;}
     .cal-diary-badge:hover{background:#c9e3f5;}
+    body .cal-cell .cal-snap-badge{color:#a0457a;background:#fbe9f3;display:block;width:max-content;}
+    .snap-cal-box{display:flex;align-items:center;flex-wrap:wrap;gap:4px;font-size:12px;color:#1a3a5c;margin:4px 0 8px;}
     body .cal-cell .cal-diary-badge{font-size:10px;font-weight:700;padding:1px 4px;margin-top:2px;border-radius:4px;white-space:nowrap;line-height:1.3;}
     .cal-diary-section{margin-top:8px;}
     /* 이벤트 카드: 글씨 확 작게, 세로로 쪼개지지 않게, 여백 최소화 */
@@ -2216,12 +2218,20 @@ body .mvp-home.who .mvp-btn{padding:3px 10px;font-size:12px;flex:none;}
     <div class="mh"><span>📅 일정 추가</span><span class="x" onclick="closeCalModal()">✕</span></div>
     <div class="mb">
       <label>날짜</label><input id="calMDate" type="date">
+      <div style="display:flex;gap:4px;align-items:center;margin:4px 0 2px;flex-wrap:wrap;">
+        <button type="button" onclick="calMAddDate()" style="font-size:11px;padding:3px 8px;border:1px solid #1a3a5c;background:#eef5fb;cursor:pointer;">＋ 이 날짜 더하기</button>
+        <span style="font-size:11px;color:#55697a;">매주 반복</span>
+        <select id="calMRepeat" onchange="calMRender()" style="font-size:11px;padding:2px;">
+          <option value="0">안 함</option><option value="2">2주</option><option value="3">3주</option><option value="4">4주</option><option value="5">5주</option><option value="8">8주</option><option value="12">12주</option>
+        </select>
+      </div>
+      <div id="calMDates" style="display:flex;flex-wrap:wrap;gap:3px;margin:2px 0 4px;"></div>
       <label>종류</label>
       <select id="calMType" style="width:100%;font-family:'Escoredream','Pretendard','Malgun Gothic',sans-serif;font-size:12px;padding:6px;border:1px solid #c9d6df;"></select>
       <label>시간 <span style="color:#8aa;">(선택)</span></label><input id="calMTime" placeholder="예: 20:00-22:00">
       <label>장소 <span style="color:#8aa;">(선택)</span></label><input id="calMPlace" placeholder="예: BJ풋살장, FC스퀘어">
       <label>메모 <span style="color:#8aa;">(선택)</span></label><input id="calMMemo" placeholder="추가 안내사항">
-      <button class="go" onclick="saveCalFromModal()">일정 등록</button>
+      <button class="go" id="calMGo" onclick="saveCalFromModal()">일정 등록</button>
       <div class="hint" id="calMHint"></div>
     </div>
   </div>
@@ -3652,8 +3662,32 @@ function homeAttChip(){
     const mk=all.length?attMonthKey(all[all.length-1].date):'';
     const cur=mk?attCalcStatsFor([m], all.filter(s=>attMonthKey(s.date)===mk)).stats[0]:null;
     const mon=mk?parseInt(mk.split('-')[1],10):0;
-    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기"><span>✅ 출석 <b>${mine.rate}%</b></span>${cur?`<span>${mon}월 <b>${cur.rate}%</b></span>`:''}</div>`;
+    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기"><span>✅ 내 출석 <b>${mine.rate}%</b></span>${cur?`<span>${mon}월 <b>${cur.rate}%</b></span>`:''}</div>`;
   }catch(e){ return ''; }
+}
+// (0828_82) 홈 출석 랭킹: 전체 기간, 출석 탭 TOP6와 같은 기준(휴식 있었던 사람·정식 출석 없는 사람 제외)
+function homeAttRankHtml(){
+  try{
+    const members=(DATA.roster||[]).filter(m=>m&&m.name&&memStatus(m)!=='honor'&&!m.trial);
+    const all=sortAttendance(DATA.attendance||[]).filter(attSessCounts);
+    if(!all.length) return '';
+    const arr=attCalcStatsFor(members, all).stats.filter(t=>!t.hadRest && t.realO>0)
+      .sort((a,b)=>b.rate-a.rate||b.oCnt-a.oCnt);
+    if(!arr.length) return '';
+    let rk=0, prev=null;
+    arr.forEach((t,i)=>{ const k=t.rate+'_'+t.oCnt; if(k!==prev){ rk=i+1; prev=k; } t._rk=rk; });
+    const md=r=>r===1?'🥇':r===2?'🥈':r===3?'🥉':r;
+    const myN=isMember()?mvpMyAttName():'';
+    const top=arr.slice(0,3).map(t=>`<div class="hqr-row${t.name===myN?' me':''}"><span>${md(t._rk)}</span><span class="hqr-n">${esc(t.name)}</span><b>${t.rate}%</b></div>`).join('');
+    const mi=arr.findIndex(t=>t.name===myN);
+    const mine=(mi>=3)?`<div class="hqr-row me"><span>${arr[mi]._rk}</span><span class="hqr-n">${esc(myN)} (나)</span><b>${arr[mi].rate}%</b></div>`:'';
+    return `<div class="home-card hqr hatr" onclick="go('attend')"><div class="home-card-h">✅ 출석 랭킹 <small>전체 기간 ›</small></div>${top}${mine}</div>`;
+  }catch(e){ return ''; }
+}
+function homeRankCol(){
+  const q=homeQuizRankHtml(), a=homeAttRankHtml();
+  if(!q && !a) return '';
+  return `<div class="home-rankcol">${q}${a}</div>`;
 }
 function homeNoticeLine(){
   let nt='';
@@ -3692,7 +3726,7 @@ function pageHome(){
       ${loginHint}
       ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
       ${homeNoticeLine()}
-      <div class="home-row2 home-row2b">${homeMyStatHtml()}${homeQuizRankHtml()}</div>
+      <div class="home-row2 home-row2b">${homeMyStatHtml()}${homeRankCol()}</div>
       <div class="home-guest">${pageHomeClassic(true,'guest')}</div>
       ${quizCard()}
       <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 접기':'▼ 미니룸 · 새 소식 펼치기'}</div>
@@ -3719,10 +3753,15 @@ function pageHome(){
   .att-search-n{font-weight:700;white-space:nowrap;}
   .badge-status.badge-trial{background:#7b3fb5 !important;color:#fff !important;}
   .member-card.is-trial .mc-front{border-color:#b99ad6 !important;}
-  .home-noticerow{display:flex;gap:6px;align-items:stretch;margin:0 0 10px;}
-  .home-noticerow.only-att{justify-content:flex-end;}
-  .home-noticerow .home-notice{flex:1;min-width:0;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
-  .home-att{flex:0 0 auto;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.35;font-size:11.5px;padding:3px 8px;}
+  body .home-noticerow{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:8px;align-items:stretch;margin:0 0 10px;}
+  .home-noticerow.only-att .home-att{grid-column:2;}
+  .home-noticerow .home-notice{min-width:0;margin:0 !important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;}
+  .home-rankcol{display:flex;flex-direction:column;gap:8px;min-width:0;}
+  .home-rankcol>.home-card{margin:0 !important;}
+  .home-rankcol>.hatr{flex:1;}
+  @media(max-width:680px){ body .home-noticerow{gap:6px;margin-bottom:8px;} .home-rankcol{gap:6px;} }
+  @media(min-width:700px){ .home-att{align-items:center;font-size:14px !important;padding:4px 10px !important;line-height:1.45;} .home-noticerow .home-notice{font-size:14px;} }
+  .home-att{min-width:0;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.35;font-size:11.5px;padding:3px 8px;}
   .home-att b{color:#1e8449;margin-left:2px;}
   .home-more-toggle{text-align:center;font-size:12px;color:#2176a8;cursor:pointer;padding:10px 0 4px;text-decoration:underline;}
   `;
@@ -6468,7 +6507,7 @@ function go(page,btn){
   diaryEditing=null;
   if(page==='diary'||page==='cal'){ if(_diaryJump){ _diaryJump=false; } else { diaryOpen=null; diaryPage=1; } } // 훈련일지 진입 시 모두 접힌 상태·1페이지로 시작 (배지 클릭 점프는 유지)
   qnaEditing=null; qnaAnsEditing=null;
-  if(page==='snap'){ snapWriting=false; snapEditing=null; snapOpen=null; }
+  if(page==='snap'){ snapWriting=false; snapEditing=null; snapOpen=null; _snapCal=null; }
   if(page==='qna') qnaPage=-1; // 진입 시 마지막(최신) 페이지로
   if(page==='member'){ _flippedCards={}; _peekedThisVisit={}; _praisedThisVisit=false; } // 멤버현황 진입 시 초기화
   if(page==='home') applyNoticeDefaultOpen(); // 홈 진입 시 기본 펼침 공지 선택
@@ -9537,7 +9576,7 @@ const ETYPES=[
   {k:'친선경기',c:'#db2777'},
   {k:'특별훈련',c:'#7c3aed'},
   {k:'대회',c:'#e11d48'},
-  {k:'회식',c:'#d97706'},
+  {k:'회식',c:'#e5ac00'},
   {k:'기타',c:'#0f766e'},
   {k:'우천취소',c:'#9aa6ae'}
 ];
@@ -9545,6 +9584,7 @@ function etypeColor(t){const e=ETYPES.find(x=>x.k===t);return e?e.c:'#5a7585';}
 // 풋살장(장소)별 색상 우선, 없으면 일정종류 색
 function eventColor(e){
   if(e && e.etype==='우천취소') return '#9aa6ae'; // 우천취소 = 회색
+  if(e && e.etype==='회식') return '#e5ac00'; // (0828_82) 회식 = 노랑(장소 색보다 우선)
   const place=(e.place||'').replace(/\s/g,'');
   if(/BJ/i.test(place)) return '#16a34a';      // BJ = green
   if(/FC스퀘어|FC스퀘|스퀘어/i.test(place)) return '#db2777'; // 스퀘어 = pink
@@ -9615,6 +9655,9 @@ function pageCalendar(){
   });
   // 날짜별 훈련일지 매핑
   const diaryMap=diaryByDayMap();
+  // (0828_82) 일정표에 기록한 스냅
+  const snapMap={};
+  (DATA.snaps||[]).forEach(sn=>{ if(sn&&sn.calDate){ (snapMap[sn.calDate]=snapMap[sn.calDate]||[]).push(sn); } });
 
   let cells='';
   for(let i=0;i<startDow;i++) cells+='<div class="cal-cell empty"></div>';
@@ -9634,7 +9677,7 @@ function pageCalendar(){
     // 날짜 셀 클릭: 일지가 있으면 누구나 그 날 일지로 이동
     const cellClick = dLogs.length ? `onclick="openDiaryOnCal(${dLogs[0]._i})" style="cursor:pointer;"` : '';
     cells+=`<div class="cal-cell ${isRed?'sun':''} ${dow===6?'sat':''} ${holi?'holiday':''} ${evs.length?'has-event':''} ${dLogs.length?'has-diary':''}" ${cellClick}>
-      <div class="cal-d">${d}</div>${holiBadge}${evHtml}${diaryBadge}</div>`;
+      <div class="cal-d">${d}</div>${holiBadge}${evHtml}${diaryBadge}${(snapMap[key]||[]).length?`<div class="cal-diary-badge cal-snap-badge" title="${esc((snapMap[key][0].title)||'스냅')}" onclick="event.stopPropagation();openSnapOnCal(${snapMap[key][0].ts})">📷 스냅${snapMap[key].length>1?' '+snapMap[key].length:''}</div>`:''}</div>`;
   }
   // 월 끝 이후 남는 칸도 빈 셀로 채워 7칸(한 주) 단위로 그리드 완성
   const totalCells=startDow+daysInMonth;
@@ -9703,6 +9746,9 @@ function openCalAdd(dateKey){
   if(dateKey){ const p=dateKey.split('-'); d=`${p[0]}-${String(p[1]).padStart(2,'0')}-${String(p[2]).padStart(2,'0')}`; }
   else { const t=new Date(); d=`${t.getFullYear()}-${String(t.getMonth()+1).padStart(2,'0')}-${String(t.getDate()).padStart(2,'0')}`; }
   document.getElementById('calMDate').value=d;
+  _calMExtra=[]; document.getElementById('calMRepeat').value='0';
+  document.getElementById('calMDate').onchange=calMRender;
+  calMRender();
   document.getElementById('calMTime').value='';
   document.getElementById('calMPlace').value='';
   document.getElementById('calMMemo').value='';
@@ -9710,19 +9756,47 @@ function openCalAdd(dateKey){
   document.getElementById('calModalBg').classList.add('show');
 }
 function closeCalModal(){ document.getElementById('calModalBg').classList.remove('show'); }
+// (0828_82) 여러 날짜 한꺼번에: 더한 날짜들 + (날짜 칸 기준) 매주 반복
+let _calMExtra=[];
+function calMPadAdd(v,days){ const p=v.split('-').map(Number); const t=new Date(p[0],p[1]-1,p[2]+days); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0'); }
+function calMAllDates(){
+  const v=document.getElementById('calMDate').value;
+  const n=parseInt(document.getElementById('calMRepeat').value,10)||0;
+  const set=new Set(_calMExtra);
+  if(v){ set.add(v); for(let i=1;i<n;i++) set.add(calMPadAdd(v,7*i)); }
+  return [...set].sort();
+}
+function calMAddDate(){
+  const v=document.getElementById('calMDate').value; if(!v) return;
+  if(!_calMExtra.includes(v)) _calMExtra.push(v);
+  calMRender();
+}
+function calMDelDate(v){
+  _calMExtra=_calMExtra.filter(x=>x!==v);
+  const el=document.getElementById('calMDate'); if(el.value===v){ el.value=_calMExtra[0]||''; }
+  calMRender();
+}
+function calMRender(){
+  const list=calMAllDates();
+  const box=document.getElementById('calMDates');
+  const dw=['일','월','화','수','목','금','토'];
+  box.innerHTML=list.length>1?list.map(v=>{ const p=v.split('-').map(Number); const w=dw[new Date(p[0],p[1]-1,p[2]).getDay()]; return `<span style="font-size:11px;background:#eef5fb;border:1px solid #b9cfe0;padding:1px 5px;white-space:nowrap;">${p[1]}/${p[2]}(${w}) <a onclick="calMDelDate('${v}')" style="cursor:pointer;color:#c0392b;">✕</a></span>`; }).join(''):'';
+  const go=document.getElementById('calMGo'); if(go) go.textContent=list.length>1?('일정 등록 ('+list.length+'개)'):'일정 등록';
+}
 function saveCalFromModal(){
   if(!canManageSchedule()) return;
-  const dVal=document.getElementById('calMDate').value; // "YYYY-MM-DD"
-  if(!dVal){ document.getElementById('calMHint').textContent='날짜를 선택하세요.'; return; }
-  const p=dVal.split('-').map(x=>parseInt(x,10));
-  const dateKey=`${p[0]}-${p[1]}-${p[2]}`; // 달력 저장 형식 "YYYY-M-D"
+  const dates=calMAllDates(); // "YYYY-MM-DD" 여러 개
+  if(!dates.length){ document.getElementById('calMHint').textContent='날짜를 선택하세요.'; return; }
   const etype=document.getElementById('calMType').value;
   const time=document.getElementById('calMTime').value.trim();
   const place=document.getElementById('calMPlace').value.trim();
   const memo=document.getElementById('calMMemo').value.trim();
-  const arr=DATA.calendar.slice();
-  arr.push({date:dateKey,etype:etype,time:time,place:place,memo:memo,ts:Date.now()});
+  if(dates.length>1 && !confirm(dates.length+'개 날짜에 「'+etype+'」 일정을 넣을까요?')) return;
+  const arr=(DATA.calendar||[]).slice();
+  const now=Date.now();
+  dates.forEach((dv,i)=>{ const q=dv.split('-').map(x=>parseInt(x,10)); arr.push({date:`${q[0]}-${q[1]}-${q[2]}`,etype:etype,time:time,place:place,memo:memo,ts:now+i}); });
   ROOT.child('calendar').set(arr);
+  const p=dates[0].split('-').map(x=>parseInt(x,10));
   closeCalModal();
   // 추가한 달로 이동해서 바로 보이게
   calYear=p[0]; calMonth=p[1]-1;
@@ -13020,13 +13094,36 @@ function snapWriteForm(editTs){
         <button class="qna-send sm" type="button" onclick="snapInsertVideo('${eid}')">영상 넣기</button>
       </div>
       <div style="font-size:10px;color:#8aa;margin:2px 0 8px;">📎 사진을 고르면 <b>개별사진·콜라주·슬라이드</b> 중에 골라 넣을 수 있어요. 넣은 뒤에도 <b>레이아웃 전환</b> 버튼으로 언제든 바꿀 수 있고, <b>개별사진</b>은 사진을 끌어 한 줄에 2~3장까지 배치할 수 있어요. 영상은 1열로 들어갑니다.</div>
+      ${snapCalBox(isEdit, editTs)}
       <div style="text-align:right;">
         ${isEdit?`<button class="qna-send sm" style="background:#9aa6ae;" onclick="cancelSnapEdit()">취소</button>`:''}
         <button class="qna-send" onclick="${isEdit?`saveSnap(${editTs})`:'addSnap()'}">${isEdit?'저장':'스냅 등록'}</button>
       </div>
     </div>`;
 }
-function toggleSnapWrite(){ snapWriting=!snapWriting; snapEditing=null; _snapDraft=null; _snapRepDraft=null; renderPage('snap'); }
+function toggleSnapWrite(){ snapWriting=!snapWriting; snapEditing=null; _snapDraft=null; _snapRepDraft=null; _snapCal=null; renderPage('snap'); }
+// (0828_82) 스냅을 일정표(달력)에도 기록: {on, date:'YYYY-MM-DD'} — 다시 그려져도 유지
+let _snapCal=null, _snapJump=false;
+function snapCalPad(k){ const p=String(k||'').split('-'); return p.length>=3?(p[0]+'-'+String(p[1]).padStart(2,'0')+'-'+String(p[2]).padStart(2,'0')):''; }
+function snapCalTodayPad(){ const t=new Date(); return t.getFullYear()+'-'+String(t.getMonth()+1).padStart(2,'0')+'-'+String(t.getDate()).padStart(2,'0'); }
+function snapCalBox(isEdit, editTs){
+  if(!_snapCal){
+    const s=isEdit?(DATA.snaps||[]).find(x=>x&&x.ts===editTs):null;
+    _snapCal=(s&&s.calDate)?{on:true,date:snapCalPad(s.calDate)}:{on:false,date:snapCalTodayPad()};
+  }
+  const c=_snapCal;
+  return `<div class="snap-cal-box"><label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;"><input type="checkbox" ${c.on?'checked':''} onchange="snapCalToggle(this.checked)"> 📅 일정표(달력)에도 기록</label>${c.on?`<input type="date" id="snapCalDate" value="${esc(c.date)}" onchange="_snapCal.date=this.value" style="margin-left:6px;">`:''}</div>`;
+}
+function snapCalToggle(on){ snapCaptureDraft(); if(!_snapCal) _snapCal={on:false,date:snapCalTodayPad()}; _snapCal.on=!!on; renderPage('snap'); }
+// 저장용 'YYYY-M-D' (체크 안 했으면 '')
+function snapCalValue(){
+  if(!_snapCal||!_snapCal.on) return '';
+  const el=document.getElementById('snapCalDate'); const v=(el&&el.value)||_snapCal.date||'';
+  const p=v.split('-').map(x=>parseInt(x,10)); if(p.length<3||p.some(isNaN)) return '';
+  return p[0]+'-'+p[1]+'-'+p[2];
+}
+// 달력의 📷 스냅 배지 → 그 스냅 글 열기
+function openSnapOnCal(ts){ _snapJump=true; go('snap'); snapOpen=ts; renderPage('snap'); scrollToPageTop(); }
 function openSnapCover(){ if(DATA.snap_cover) openImgSrc(DATA.snap_cover); }
 
 // 에디터 끝에 노드 삽입 (커서 위치가 있으면 그 자리, 없으면 맨 끝)
@@ -13477,9 +13574,10 @@ function addSnap(){
     text:cleaned.html,
     rep:cleaned.rep||'',
     by:me||'',
+    calDate:snapCalValue(),
     likes:0, likedBy:[], comments:[], views:0
   });
-  snapWriting=false; _snapRepDraft=null; _snapDraft=null;
+  snapWriting=false; _snapRepDraft=null; _snapDraft=null; _snapCal=null;
   DATA.snaps=arr;
   ROOT.child('snaps').set(arr);
   // 사진·영상 게시글 작성: 1게시물 3점, 하루 1번(=하루 3점 한도)
@@ -13488,7 +13586,7 @@ function addSnap(){
 }
 function editSnap(ts){
   if(adminLevel()!==1 && !snapIsMine(ts))return;
-  snapEditing=ts; snapOpen=null; snapWriting=false; _snapRepDraft=null; _snapDraft=null;
+  snapEditing=ts; snapOpen=null; snapWriting=false; _snapRepDraft=null; _snapDraft=null; _snapCal=null;
   renderPage('snap');
   // 편집 폼이 그려진 뒤 그룹 컨트롤 부착 + 기존 대표 표시
   setTimeout(()=>{
@@ -13498,7 +13596,7 @@ function editSnap(ts){
   }, 40);
 }
 function snapIsMine(ts){ const s=(DATA.snaps||[]).find(x=>x&&x.ts===ts); return !!(s && me && s.by===me); }
-function cancelSnapEdit(){ snapEditing=null; _snapRepDraft=null; _snapDraft=null; renderPage('snap'); }
+function cancelSnapEdit(){ snapEditing=null; _snapRepDraft=null; _snapDraft=null; _snapCal=null; renderPage('snap'); }
 function saveSnap(ts){
   const s0=(DATA.snaps||[]).find(x=>x&&x.ts===ts);
   if(!s0) return;
@@ -13510,7 +13608,8 @@ function saveSnap(ts){
   s.title=t||'무제';
   s.text=cleaned.html;
   s.rep=cleaned.rep||'';
-  snapEditing=null; _snapRepDraft=null; _snapDraft=null;
+  s.calDate=snapCalValue();
+  snapEditing=null; _snapRepDraft=null; _snapDraft=null; _snapCal=null;
   DATA.snaps=arr;
   ROOT.child('snaps').set(arr);
   renderPage('snap');
