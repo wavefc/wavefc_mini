@@ -3662,7 +3662,7 @@ function homeAttChip(){
     const mk=all.length?attMonthKey(all[all.length-1].date):'';
     const cur=mk?attCalcStatsFor([m], all.filter(s=>attMonthKey(s.date)===mk)).stats[0]:null;
     const mon=mk?parseInt(mk.split('-')[1],10):0;
-    return `<div class="home-att" onclick="go('attend')" title="출석 현황 보기"><span>✅ 내 출석 <b>${mine.rate}%</b></span>${cur?`<span>${mon}월 <b>${cur.rate}%</b></span>`:''}</div>`;
+    return `<div class="home-card hqr hatc" onclick="go('attend')"><div class="home-card-h">✅ 내 출석</div><div class="hqr-row"><span>🗓️</span><span class="hqr-n">전체</span><b>${mine.rate}%</b></div>${cur?`<div class="hqr-row"><span>📅</span><span class="hqr-n">${mon}월</span><b>${cur.rate}%</b></div>`:''}</div>`;
   }catch(e){ return ''; }
 }
 // (0828_82) 홈 출석 랭킹: 전체 기간, 출석 탭 TOP6와 같은 기준(휴식 있었던 사람·정식 출석 없는 사람 제외)
@@ -3689,6 +3689,11 @@ function homeRankCol(){
   if(!q && !a) return '';
   return `<div class="home-rankcol">${q}${a}</div>`;
 }
+function homeStatCol(){
+  const st=homeMyStatHtml(), a=homeAttChip();
+  if(!a) return st;
+  return `<div class="home-rankcol home-statcol">${st}${a}</div>`;
+}
 function homeNoticeLine(){
   let nt='';
   try{
@@ -3696,9 +3701,7 @@ function homeNoticeLine(){
     const n=ns[0];
     if(n && Date.now()-n.ts<=7*86400000) nt=`<div class="home-notice" onclick="go('notice')">📢 새 공지 · ${esc(n.title||'공지사항')} ›</div>`;
   }catch(e){}
-  const att=homeAttChip();
-  if(!nt && !att) return '';
-  return `<div class="home-noticerow${nt?'':' only-att'}">${nt}${att}</div>`;
+  return nt;
 }
 // 지금 해야 할 일이 있는지(투표·피드백·레벨 기록)
 function homeHasTodo(){
@@ -3726,7 +3729,7 @@ function pageHome(){
       ${loginHint}
       ${(isMember()&&mvpMyAttName())?`<div style="text-align:right;margin:-4px 0 8px;"><span class="mvp-link" onclick="mvpOpenMine()">💌 내가 받은 피드백 보기</span></div>`:''}
       ${homeNoticeLine()}
-      <div class="home-row2 home-row2b">${homeMyStatHtml()}${homeRankCol()}</div>
+      <div class="home-row2 home-row2b">${homeStatCol()}${homeRankCol()}</div>
       <div class="home-guest">${pageHomeClassic(true,'guest')}</div>
       ${quizCard()}
       <div class="home-more-toggle" onclick="toggleHomeMore()">${_homeMoreOpen?'▲ 미니룸 · 새 소식 접기':'▼ 미니룸 · 새 소식 펼치기'}</div>
@@ -3759,6 +3762,9 @@ function pageHome(){
   .home-rankcol{display:flex;flex-direction:column;gap:8px;min-width:0;}
   .home-rankcol>.home-card{margin:0 !important;}
   .home-rankcol>.hatr{flex:1;}
+  .home-statcol>.home-card:first-child{flex:1;}
+  .hatc .hqr-row b{color:#1e8449;margin-left:auto;}
+  .hatc .hqr-row:last-child{border-bottom:0;}
   @media(max-width:680px){ body .home-noticerow{gap:6px;margin-bottom:8px;} .home-rankcol{gap:6px;} }
   @media(min-width:700px){ .home-att{align-items:center;font-size:14px !important;padding:4px 10px !important;line-height:1.45;} .home-noticerow .home-notice{font-size:14px;} }
   .home-att{min-width:0;border:2px solid #1a3a5c;box-shadow:3px 3px 0 #b9cfe0;background:#eef7ee;padding:6px 8px;font-size:12px;color:#1a3a5c;font-weight:700;cursor:pointer;white-space:nowrap;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;line-height:1.35;font-size:11.5px;padding:3px 8px;}
