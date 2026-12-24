@@ -5741,7 +5741,7 @@ function onRestoreRuleCards(ev){
     DATA.rulecards=merged;
     ROOT.child('rulecards').set(merged).then(()=>{
       if(st) st.textContent='✅ 카드 '+toAdd.length+'개 복구 완료! 풋살 규칙 탭에서 확인하세요.';
-      try{ renderPage('rule'); }catch(e){}
+      try{ renderPage('futsalrule'); }catch(e){}
     }).catch(err=>{
       if(st) st.textContent='❌ 복구 실패: '+(err&&err.message||err);
     });
@@ -6449,7 +6449,7 @@ function showMiniRoom(it){const m=document.getElementById('mrImg');if(m)m.src=it
 
 // ===== 게시판 새 글/반응 알림 배지 (N) =====
 // 각 게시판의 '최신 활동 시각'을 구해, 마지막으로 본 시각 이후면 N 표시
-function _badgePages(){ return ['rule','notice','cal','diary','snap','video','member','activity']; }
+function _badgePages(){ return ['futsalrule','notice','cal','diary','snap','video','member','activity']; }
 function _lastSeenKey(p){ return 'wavefc_seen_'+p; }
 function getLastSeen(p){ try{ return parseInt(localStorage.getItem(_lastSeenKey(p))||'0',10)||0; }catch(e){ return 0; } }
 function markPageSeen(p){ try{ localStorage.setItem(_lastSeenKey(p), String(latestActivityTs(p)||Date.now())); }catch(e){} }
@@ -6460,7 +6460,7 @@ function latestActivityTs(p){
   if(p==='notice') maxTs(DATA.notices, n=>n.ts||0);
   else if(p==='diary'){ maxTs(DATA.logs, l=>l.ts||0); maxTs(DATA.logs, l=>{ let m=0; (l.comments||[]).forEach(c=>{ if((c.ts||0)>m)m=c.ts; }); return m; }); }
   else if(p==='cal') maxTs(DATA.calendar, e=>e.ts||0);
-  else if(p==='rule'){ maxTs(DATA.rulecards, c=>c.ts||0); maxTs(DATA.rulecards, c=>{ let m=0; (c.comments||[]).forEach(cm=>{ if((cm.ts||0)>m)m=cm.ts; }); return m; }); }
+  else if(p==='futsalrule'){ maxTs(DATA.rulecards, c=>c.ts||0); maxTs(DATA.rulecards, c=>{ let m=0; (c.comments||[]).forEach(cm=>{ if((cm.ts||0)>m)m=cm.ts; }); return m; }); }
   else if(p==='video') maxTs(DATA.videos, v=>v.ts||0);
   else if(p==='snap'){ maxTs(DATA.snaps, s=>s.ts||0); maxTs(DATA.snaps, s=>{ let m=0; (s.comments||[]).forEach(c=>{ if((c.ts||0)>m)m=c.ts; }); return m; }); }
   else if(p==='member'){ // 누군가 스탯 입력 → member_stats 변경 시각 근사(저장된 _ts 사용)
@@ -6551,7 +6551,7 @@ function syncMoreGroup(page){
   const w=document.getElementById('moreWrap');
   const a=document.getElementById('moreArrow');
   if(!w) return;
-  const inMore=['rule','video','member','snap','qna','activity','diary'];
+  const inMore=['rule','futsalrule','video','member','snap','qna','activity','diary'];
   if(inMore.includes(page)){
     w.classList.add('open');
     if(a) a.textContent='▴';
@@ -8390,7 +8390,7 @@ function pageRuleList(){
     ${writeBox}
     <div class="snap-cards">${cards||'<div style="color:#8aa;padding:16px;text-align:center;">아직 등록된 카드가 없어요.'+(canWrite?' 첫 카드를 작성해보세요 :)':'')+'</div>'}</div>`;
 }
-function setRuleFilter(c){ ruleFilter=c; renderPage('rule'); }
+function setRuleFilter(c){ ruleFilter=c; renderPage('futsalrule'); }
 function ruleDetailHtml(){
   const c=(DATA.rulecards||[]).find(x=>x&&x.ts===ruleOpen);
   if(!c) return '';
@@ -8464,7 +8464,7 @@ function ruleWriteForm(editTs){
       </div>
     </div>`;
 }
-function toggleRuleWrite(){ ruleWriting=!ruleWriting; ruleEditing=null; _ruleDraft=null; renderPage('rule'); }
+function toggleRuleWrite(){ ruleWriting=!ruleWriting; ruleEditing=null; _ruleDraft=null; renderPage('futsalrule'); }
 function ruleCaptureTitle(){
   const nt=document.getElementById('ruleTitle'), et=document.getElementById('ruleEditTitle');
   if(nt){ if(!_ruleDraft||_ruleDraft.mode!=='new') ruleCaptureDraft(); if(_ruleDraft){ _ruleDraft.title=nt.value; const cc=document.getElementById('ruleCat'); if(cc)_ruleDraft.cat=cc.value; } return; }
@@ -8488,16 +8488,16 @@ function addRule(){
   ruleWriting=false; _ruleDraft=null;
   DATA.rulecards=arr;
   ROOT.child('rulecards').set(arr);
-  renderPage('rule');
+  renderPage('futsalrule');
 }
 function editRule(ts){
   const c=(DATA.rulecards||[]).find(x=>x&&x.ts===ts);
   if(!c || !ruleCanEdit(c)) return;
   ruleEditing=ts; ruleOpen=null; ruleWriting=false; _ruleDraft=null;
-  renderPage('rule');
+  renderPage('futsalrule');
   setTimeout(()=>{ snapDecorateGroups('ruleEditText',{noRep:true}); }, 40);
 }
-function cancelRuleEdit(){ ruleEditing=null; _ruleDraft=null; renderPage('rule'); }
+function cancelRuleEdit(){ ruleEditing=null; _ruleDraft=null; renderPage('futsalrule'); }
 function saveRule(ts){
   const c0=(DATA.rulecards||[]).find(x=>x&&x.ts===ts);
   if(!c0 || !ruleCanEdit(c0)) return;
@@ -8510,7 +8510,7 @@ function saveRule(ts){
   ruleEditing=null; _ruleDraft=null;
   DATA.rulecards=arr;
   ROOT.child('rulecards').set(arr);
-  renderPage('rule');
+  renderPage('futsalrule');
 }
 function delRule(ts){
   const c=(DATA.rulecards||[]).find(x=>x&&x.ts===ts);
@@ -8520,7 +8520,7 @@ function delRule(ts){
   DATA.rulecards=arr;
   ROOT.child('rulecards').set(arr);
   ruleOpen=null;
-  renderPage('rule');
+  renderPage('futsalrule');
 }
 function openRulePost(ts){
   if(ruleEditing===ts) return;
@@ -8539,10 +8539,10 @@ function openRulePost(ts){
     }
   }catch(e){}
   ruleOpen=ts; ruleWriting=false; ruleEditing=null;
-  renderPage('rule');
+  renderPage('futsalrule');
   try{ window.scrollTo({top:0,behavior:'auto'}); }catch(e){ window.scrollTo(0,0); }
 }
-function closeRulePost(){ ruleOpen=null; renderPage('rule'); try{ window.scrollTo({top:0,behavior:'auto'}); }catch(e){} }
+function closeRulePost(){ ruleOpen=null; renderPage('futsalrule'); try{ window.scrollTo({top:0,behavior:'auto'}); }catch(e){} }
 
 // ===== 풋살 실력 진단 설문 =====
 var _diagAnswers=[];   // 각 문항 점수(0~4)
