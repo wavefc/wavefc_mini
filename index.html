@@ -5928,6 +5928,7 @@ function countVisit(){
   // TODAY: KST 날짜별 방문수 (날짜가 바뀌면 새 키 → 자동 리셋), 모두에게 연동/누적
   const today=_dayKey(Date.now());
   ROOT.child('daily_visits/'+today).transaction(c=>(c||0)+1);
+  pvFlush(); // 지난번에 못 보낸 탭 방문 횟수
 }
 var _pendingVisitNo=0;
 var _luckyShown=false;
@@ -6498,7 +6499,34 @@ function refreshTabBadges(){
     else if(mb){ mb.remove(); }
   }
 }
+// (0828_87) 탭별 방문 횟수: 화면에는 안 보임. 누가 봤는지는 저장 안 하고 회장/회원/손님 묶음 숫자만.
+// 저장할 때마다 모두의 화면이 다시 그려지므로 폰에 모아뒀다가, 화면을 떠날 때·다음 접속 때 한 번에 보냄.
+// DB: page_visits/{YYYY-M-D}/{page}/{ceo|member|guest}
+const PV_KEY='wavefc_pv_queue';
+function pvRead(){ try{ return JSON.parse(localStorage.getItem(PV_KEY)||'{}')||{}; }catch(e){ return {}; } }
+function pvCount(page){
+  try{
+    if(!page || page===currentPage || !/^[a-z0-9_]+$/i.test(page)) return;
+    const who=skillCanRate()?'ceo':(isMember()?'member':'guest');
+    const q=pvRead(), k=_dayKey(Date.now())+'/'+page+'/'+who;
+    q[k]=(q[k]||0)+1; localStorage.setItem(PV_KEY,JSON.stringify(q));
+  }catch(e){}
+}
+function pvFlush(){
+  try{
+    const q=pvRead(), ks=Object.keys(q); if(!ks.length) return;
+    // 글 쓰는 중이면 화면이 다시 그려지지 않게 다음으로 미룸
+    const a=document.activeElement;
+    if(a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName))) return;
+    if([...document.querySelectorAll('textarea,[contenteditable="true"]')].some(e=>e.getClientRects().length && String(e.value||e.textContent||'').trim())) return;
+    const up={}; ks.forEach(k=>{ up['page_visits/'+k]=firebase.database.ServerValue.increment(q[k]); });
+    localStorage.removeItem(PV_KEY);
+    ROOT.update(up).catch(()=>{ try{ const n=pvRead(); ks.forEach(k=>{ n[k]=(n[k]||0)+q[k]; }); localStorage.setItem(PV_KEY,JSON.stringify(n)); }catch(e){} });
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') pvFlush(); });
 function go(page,btn){
+  pvCount(page);
   // 권한 체크: 일정/훈련일지/출석/멤버현황/QnA 는 새내기 이상만 (방문객·미승인 차단)
   // 활동현황(activity)은 승인된 회원이면 방문객도 접근 가능
   const memberOnly=['diary','cal','member','qna'];
