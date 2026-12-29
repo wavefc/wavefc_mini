@@ -1836,6 +1836,25 @@
     body .snap-detail-back{font-size:10px !important;padding:3px 8px !important;}
   }
 
+  /* ===== 0828_88 영상함 ===== */
+  .vup{font-family:'Pretendard','Malgun Gothic',sans-serif;font-size:13px;line-height:1.6;color:#2b4050;}
+  .vup-box{background:#f0f7fc;border:1px solid var(--line);border-radius:6px;padding:14px;margin-bottom:14px;}
+  .vup-h{font-weight:700;font-size:15px;color:var(--frame-dark);margin-bottom:6px;}
+  .vup-s{font-size:12px;color:#54707f;}
+  .vup-in{width:100%;box-sizing:border-box;font:16px 'Pretendard',sans-serif;padding:9px 10px;border:1px solid #c9d6df;border-radius:5px;background:#fff;margin:8px 0;}
+  .vup-btn{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;min-height:44px;padding:0 16px;border:0;border-radius:6px;background:var(--frame);color:#fff;font:700 14px 'Pretendard','Malgun Gothic',sans-serif;cursor:pointer;text-decoration:none;}
+  .vup-btn.wide{width:100%;}
+  .vup-btn.sub{background:#fff;color:#54707f;border:1px solid #c9d6df;font-weight:500;}
+  .vup-pick{position:relative;overflow:hidden;}
+  .vup-pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:0;}
+  .vup-pick:focus-within{outline:3px solid #ffb300;outline-offset:2px;}
+  .vup-bar{height:12px;border-radius:6px;background:#d5e3ec;overflow:hidden;margin:8px 0 4px;}
+  .vup-bar i{display:block;height:100%;background:var(--frame);transition:width .3s;}
+  .vup-warn{background:#fff6dd;border:1px solid #f0d58a;border-radius:6px;padding:9px 11px;font-size:12px;color:#6b5200;margin-bottom:12px;}
+  .vup-row{display:flex;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--line);}
+  .vup-row>div:first-child{flex:1;min-width:0;}
+  .vup-row b{display:block;font-size:14px;overflow-wrap:anywhere;}
+  .vup-row .vup-btn{padding:0 13px;font-size:13px;flex:none;}
   /* ===== 0828_54 휴대폰 스냅·멤버·공부·질문 ===== */
   @media(max-width:680px){
     /* 스냅 목록: 3칸 */
@@ -2032,6 +2051,7 @@ body .mvp-home.who .mvp-btn{padding:3px 10px;font-size:12px;flex:none;}
       <div class="more-wrap" id="moreWrap">
         <button class="tab-btn" data-page="diary" onclick="go('diary',this)" style="display:none;">훈련일지<span class="lock" id="lk1">🔒</span></button>
         <button class="tab-btn" data-page="video" onclick="go('video',this)">공부</button>
+        <button class="tab-btn" data-page="upvid" onclick="go('upvid',this)">영상<span class="lock" id="lk7">🔒</span></button>
         <button class="tab-btn" id="tabFutsalRule" data-page="futsalrule" onclick="go('futsalrule',this)" style="display:none;">풋살규칙</button>
         <button class="tab-btn" data-page="member" onclick="go('member',this)">멤버<span class="lock" id="lk3">🔒</span></button>
         <button class="tab-btn" data-page="snap" onclick="go('snap',this)">스냅</button>
@@ -6265,7 +6285,7 @@ function modalSubmit(){
 function updateLocks(){
   const show=canViewMemberPages()?'none':'inline';
   // lk5(활동현황): 방문객 포함 승인 회원이면 해제 / lk4(출석현황): 임원·멤버·새내기만 해제
-  ['lk1','lk2','lk3','lk6'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=show;});
+  ['lk1','lk2','lk3','lk6','lk7'].forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=show;});
   const lk5=document.getElementById('lk5'); if(lk5) lk5.style.display=isApproved()?'none':'inline';
   const lk4=document.getElementById('lk4'); if(lk4) lk4.style.display=canViewAttend()?'none':'inline';
   // ⏸ 스탯/순위: 완성 전까지 관리자(대표)에게만 노출
@@ -6529,7 +6549,7 @@ function go(page,btn){
   pvCount(page);
   // 권한 체크: 일정/훈련일지/출석/멤버현황/QnA 는 새내기 이상만 (방문객·미승인 차단)
   // 활동현황(activity)은 승인된 회원이면 방문객도 접근 가능
-  const memberOnly=['diary','cal','member','qna'];
+  const memberOnly=['diary','cal','member','qna','upvid'];
   const blocked = (memberOnly.includes(page) && !canViewMemberPages())
                 || (page==='snap' && !canViewSnap())
                 || (page==='activity' && !isApproved())
@@ -6580,7 +6600,7 @@ function syncMoreGroup(page){
   const w=document.getElementById('moreWrap');
   const a=document.getElementById('moreArrow');
   if(!w) return;
-  const inMore=['rule','futsalrule','video','member','snap','qna','activity','diary'];
+  const inMore=['rule','futsalrule','video','upvid','member','snap','qna','activity','diary'];
   if(inMore.includes(page)){
     w.classList.add('open');
     if(a) a.textContent='▴';
@@ -6599,7 +6619,7 @@ function scrollToPageTop(){
 }
 function renderPage(page){
   const c=document.getElementById('centerArea');
-  if((['diary','cal','member','qna'].includes(page)&&!canViewMemberPages())
+  if((['diary','cal','member','qna','upvid'].includes(page)&&!canViewMemberPages())
      || (page==='snap'&&!canViewSnap())
      || (page==='activity'&&!isApproved())
      || (page==='attend'&&!canViewAttend())){c.innerHTML=lockedView();return;}
@@ -6621,6 +6641,7 @@ function renderPage(page){
   else if(page==='activity')c.innerHTML=pageActivity();
   else if(page==='qna'){c.innerHTML=pageQna();bindQnaForm();}
   else if(page==='quiz')c.innerHTML=pageQuiz();
+  else if(page==='upvid')vupRender(c);
   else if(page==='video'){resetVideoCountLocks();c.innerHTML=pageVideo();bindVideoPlayers();}
   else if(page==='snap'){ try{ c.innerHTML=pageSnap(); }catch(e){ c.innerHTML='<div class="page-h">🌊 파도스냅</div><div style="padding:16px;color:#c0392b;">페이지를 표시하는 중 오류가 발생했어요.<br><span style="font-size:11px;color:#999;">'+esc(String(e&&e.message||e))+'</span></div>'; } try{ if(document.getElementById('snapText')) snapDecorateGroups('snapText'); if(document.getElementById('snapEditText')){ snapDecorateGroups('snapEditText'); const _s=(DATA.snaps||[]).find(x=>x&&x.ts===snapEditing); if(_s&&_s.rep&&!(_snapDraft&&_snapDraft.mode==='edit')) snapSetRep('snapEditText',_s.rep); } }catch(e){} try{ bindSnapDetailBody(); }catch(e){} }
   else if(page==='feedback'){ try{ c.innerHTML=pageFeedback(); }catch(e){ c.innerHTML='<div class="page-h">📋 성장 기록 일지</div><div style="padding:16px;color:#c0392b;">기록 페이지를 표시하는 중 오류가 발생했어요.<br><span style="font-size:11px;color:#999;">'+esc(String(e&&e.message||e))+'</span></div>'; }
@@ -6629,6 +6650,170 @@ function renderPage(page){
   }
   if(page==='home'){bindCommentForm(); if(quizEditing&&document.getElementById('qzType'))renderQuizAddForm();}
 }
+// ===== (0828_88) 영상함: 멤버가 큰 영상을 올리고 회장이 내려받음 =====
+// 영상은 Firebase 가 아니라 Cloudflare R2(Worker: wavefc-video)에 저장. 회장 열쇠는 코드에 적지 않고 회장 기기에만 기억.
+// 미니홈피는 누가 저장할 때마다 화면을 다시 그리므로, 올리기 상태는 VUP 에 두고 화면은 vupPaint 로 필요한 부분만 바꿈.
+const VUP_URL='https://wavefc-video.j222yeah.workers.dev';
+const VUP={queue:[],cur:null,sent:0,total:0,state:'',msg:'',done:[],items:null,used:0,max:0,listMsg:'',lock:null};
+const VUP_SAVE='wavefc_vup', VUP_KEY='wavefc_vkey';
+function vupMB(n){ return n>=1e9?(n/1e9).toFixed(1)+'GB':(n?Math.max(1,Math.round(n/1e6)):0)+'MB'; }
+function vupKey(){ try{ return localStorage.getItem(VUP_KEY)||''; }catch(e){ return ''; } }
+function vupSaved(){ try{ return JSON.parse(localStorage.getItem(VUP_SAVE)||'null'); }catch(e){ return null; } }
+function vupSave(o){ try{ o?localStorage.setItem(VUP_SAVE,JSON.stringify(o)):localStorage.removeItem(VUP_SAVE); }catch(e){} }
+const VUP_ERR={type:'영상 파일만 올릴 수 있어요.',big:'영상 하나는 4GB까지 올릴 수 있어요. 1080p로 찍거나 나눠서 올려 주세요.',full:'영상함이 가득 찼어요. 회장님이 받은 영상을 지우면 다시 올릴 수 있어요.',key:'열쇠가 맞지 않아요.',not_ready:'영상함이 아직 준비 중이에요.'};
+async function vupApi(path,opt){
+  const r=await fetch(VUP_URL+path,opt); let j={}; try{ j=await r.json(); }catch(e){}
+  if(!r.ok){ const e=new Error(j.error||'http'); e.code=j.error||'http'; e.status=r.status; throw e; }
+  return j;
+}
+function vupRender(c){
+  const role=skillCanRate()?'ceo':'member';
+  const root=document.getElementById('vupRoot');
+  if(!root || root.dataset.role!==role){
+    const kakao=/KAKAOTALK|Instagram|NAVER\(inapp/i.test(navigator.userAgent);
+    c.innerHTML=`<div class="page-h">🎥 영상함</div><div class="vup" id="vupRoot" data-role="${role}">
+      ${kakao?'<div class="vup-warn">지금은 카톡·인스타 안에서 열린 화면이에요. 큰 영상은 끊길 수 있으니 <b>사파리나 크롬으로 열어서</b> 써 주세요.</div>':''}
+      ${role==='ceo'?'<div class="vup-box"><div class="vup-h">📥 받은 영상</div><div id="vupList"></div></div>':''}
+      <div class="vup-box"><div class="vup-h">📤 영상 올리기</div>
+        <div class="vup-s">올린 영상은 회장님만 받을 수 있어요. 용량이 커서 와이파이를 추천해요.</div>
+        <div id="vupForm">
+          <input class="vup-in" id="vupMemo" maxlength="60" placeholder="메모 (예: 12월 29일 2경기)" aria-label="메모">
+          <label class="vup-btn wide vup-pick"><span>영상 고르기</span><input type="file" id="vupFile" accept="video/*" multiple onchange="vupPick(this)" aria-label="영상 고르기"></label>
+          <div class="vup-s" style="margin-top:6px;">아이폰은 영상을 고른 뒤 준비하는 데 몇 분 걸릴 수 있어요. 화면을 켠 채 기다려 주세요.</div>
+        </div>
+        <div id="vupStat" aria-live="polite"></div>
+      </div></div>`;
+    if(role==='ceo'){ VUP.items=null; if(vupKey()) vupLoad(); }
+    vupPaintList();
+  }
+  vupPaint();
+}
+function vupPaint(){
+  const st=document.getElementById('vupStat'), fm=document.getElementById('vupForm'); if(!st||!fm) return;
+  const busy=VUP.state==='up'||VUP.state==='wait'; fm.style.display=(busy||VUP.state==='fail')?'none':'';
+  let h='';
+  if(VUP.cur && (busy||VUP.state==='fail')){
+    const p=VUP.total?Math.min(100,Math.floor(VUP.sent/VUP.total*100)):0;
+    h+=`<div style="margin-top:10px;"><b style="overflow-wrap:anywhere;">${esc(VUP.cur.name)}</b>${VUP.queue.length?` <span class="vup-s">외 ${VUP.queue.length}개 기다리는 중</span>`:''}
+      <div class="vup-bar"><i style="width:${p}%"></i></div><div>${p}% · ${vupMB(VUP.sent)} / ${vupMB(VUP.total)}</div></div>`;
+    if(VUP.state==='up') h+='<div class="vup-s">다 올라갈 때까지 이 화면을 켜 두세요. 미니홈피의 다른 메뉴는 봐도 괜찮아요.</div>';
+    if(VUP.state==='wait') h+='<div class="vup-warn" style="margin:8px 0;">인터넷이 끊겨서 다시 연결하는 중이에요.</div>';
+  }
+  if(VUP.state==='fail') h+=`<div class="vup-warn" style="margin:8px 0;">${esc(VUP.msg)}</div><div style="display:flex;gap:8px;"><button class="vup-btn" onclick="vupRun()">이어서 올리기</button><button class="vup-btn sub" onclick="vupCancel()">그만두기</button></div>`;
+  else if(busy) h+='<button class="vup-btn sub" style="margin-top:8px;" onclick="vupCancel()">그만두기</button>';
+  else{
+    if(VUP.msg) h+=`<div class="vup-warn" style="margin:10px 0 0;">${esc(VUP.msg)}</div>`;
+    const sv=vupSaved(); if(sv&&Date.now()-sv.ts<23*3600e3) h+=`<div class="vup-warn" style="margin:10px 0 0;">올리다 만 영상이 있어요: <b>${esc(sv.name)}</b><br>같은 영상을 다시 고르면 멈춘 곳부터 이어서 올라가요.</div>`;
+  }
+  VUP.done.forEach(n=>{ h+=`<div style="margin-top:8px;">✅ <b style="overflow-wrap:anywhere;">${esc(n)}</b> 다 올라갔어요.</div>`; });
+  st.innerHTML=h;
+}
+function vupPick(inp){
+  const memo=(document.getElementById('vupMemo')||{}).value||'';
+  const fs=[...inp.files]; inp.value=''; if(!fs.length) return;
+  VUP.msg=''; VUP.done=[]; fs.forEach(f=>{ f._memo=memo; VUP.queue.push(f); });
+  if(!VUP.cur) vupNext();
+}
+function vupNext(){ VUP.cur=VUP.queue.shift()||null; VUP.sent=0; VUP.total=VUP.cur?VUP.cur.size:0; if(VUP.cur) vupRun(); else { VUP.state=''; vupAwake(false); vupPaint(); if(skillCanRate()&&vupKey()) vupLoad(); } }
+async function vupAwake(on){
+  try{ if(on){ if(!VUP.lock&&navigator.wakeLock&&document.visibilityState==='visible'){ VUP.lock=await navigator.wakeLock.request('screen'); VUP.lock.addEventListener('release',()=>{ VUP.lock=null; }); } }
+       else if(VUP.lock){ await VUP.lock.release(); VUP.lock=null; } }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible'&&VUP.state==='up') vupAwake(true); });
+window.addEventListener('beforeunload',e=>{ if(VUP.state==='up'||VUP.state==='wait'){ e.preventDefault(); e.returnValue=''; } });
+function vupPut(job,url,blob,n){
+  return new Promise((ok,no)=>{
+    const x=new XMLHttpRequest(); job.xhr.add(x); x.open('PUT',url); x.timeout=300000;
+    const end=()=>{ job.xhr.delete(x); };
+    x.upload.onprogress=e=>{ job.live[n]=e.loaded; vupCount(job); };
+    x.onload=()=>{ end(); let j={}; try{ j=JSON.parse(x.responseText); }catch(e){} if(x.status===200&&j.etag) ok(j.etag); else { const er=new Error('part'); er.status=x.status; no(er); } };
+    x.onerror=x.ontimeout=x.onabort=()=>{ end(); no(new Error('net')); };
+    x.send(blob);
+  });
+}
+function vupCount(job){
+  if(job!==VUP.job) return;
+  let n=0; Object.keys(job.sv.done).forEach(k=>{ n+=Math.min(job.sv.part,job.f.size-(k-1)*job.sv.part); }); Object.values(job.live).forEach(v=>n+=v);
+  VUP.sent=Math.min(n,job.f.size); if(!job.tm) job.tm=setTimeout(()=>{ job.tm=0; vupPaint(); },300);
+}
+async function vupRun(){
+  const f=VUP.cur; if(!f) return;
+  const job={f,xhr:new Set(),live:{},stop:false,tm:0}; VUP.job=job; VUP.state='up'; VUP.msg=''; vupPaint(); vupAwake(true);
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  try{
+    let sv=vupSaved();
+    if(!sv||sv.name!==f.name||sv.size!==f.size||Date.now()-sv.ts>23*3600e3){
+      const r=await vupApi('/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:f.name,size:f.size,by:me,memo:f._memo})});
+      sv={name:f.name,size:f.size,key:r.key,up:r.up,part:r.part,done:{},ts:Date.now()};
+      if(job.stop){ vupDrop(sv); return; }
+      vupSave(sv);
+    }
+    job.sv=sv; vupCount(job);
+    const q='?key='+encodeURIComponent(sv.key)+'&up='+encodeURIComponent(sv.up), last=Math.ceil(f.size/sv.part), todo=[];
+    for(let n=1;n<=last;n++) if(!sv.done[n]) todo.push(n);
+    const work=async()=>{
+      while(todo.length&&!job.stop){
+        const n=todo.shift(), blob=f.slice((n-1)*sv.part,Math.min(n*sv.part,f.size));
+        for(let t=0;;t++){
+          try{ const et=await vupPut(job,VUP_URL+'/part'+q+'&n='+n,blob,n); delete job.live[n]; sv.done[n]=et; if(!job.stop){ vupSave(sv); if(VUP.state==='wait') VUP.state='up'; vupCount(job); } break; }
+          catch(e){ delete job.live[n]; if(job.stop) return; if(e.status===410||e.status===400||t>=7){ job.stop=true; throw e; }
+            VUP.state='wait'; vupCount(job); await sleep(Math.min(20000,1500*Math.pow(2,t))); if(job.stop) return; }
+        }
+      }
+    };
+    await Promise.all([work(),work(),work()]);
+    if(job.stop||VUP.job!==job) return;
+    await vupApi('/done'+q,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({parts:Object.keys(sv.done).map(n=>({n:+n,etag:sv.done[n]}))})});
+    vupSave(null); VUP.done.push(f.name); VUP.job=null; vupNext();
+  }catch(e){
+    if(VUP.job!==job) return;
+    job.stop=true; job.xhr.forEach(x=>x.abort()); vupAwake(false);
+    if(e.status===410||e.status===409) vupSave(null);
+    if(VUP_ERR[e.code]){ VUP.msg=VUP_ERR[e.code]; VUP.state=''; VUP.cur=null; VUP.queue=[]; VUP.job=null; }
+    else { VUP.state='fail'; VUP.msg=(e.status===410||e.status===409)?'올리던 기록이 사라졌어요. 처음부터 다시 올릴게요.':'올리다가 멈췄어요. 인터넷을 확인하고 이어서 올려 주세요.'; }
+    vupPaint();
+  }
+}
+function vupDrop(sv){ fetch(VUP_URL+'/cancel?key='+encodeURIComponent(sv.key)+'&up='+encodeURIComponent(sv.up),{method:'POST'}).catch(()=>{}); }
+function vupCancel(){
+  if(!confirm('영상 올리기를 그만둘까요?')) return;
+  const job=VUP.job, sv=(job&&job.sv)||null; if(job){ job.stop=true; job.xhr.forEach(x=>x.abort()); }
+  if(sv) vupDrop(sv); vupSave(null); VUP.job=null; VUP.cur=null; VUP.queue=[]; VUP.state=''; VUP.msg=''; vupAwake(false); vupPaint();
+}
+// --- 회장: 목록·내려받기·지우기 ---
+async function vupLoad(){
+  VUP.listMsg='불러오는 중…'; vupPaintList();
+  try{ const r=await vupApi('/list',{headers:{'X-Admin-Key':vupKey()}}); VUP.items=r.items; VUP.used=r.used; VUP.max=r.max; VUP.listMsg=''; }
+  catch(e){ VUP.items=null; if(e.status===401){ try{ localStorage.removeItem(VUP_KEY); }catch(_){} } VUP.listMsg=VUP_ERR[e.code]||'목록을 못 불러왔어요. 인터넷을 확인해 주세요.'; }
+  vupPaintList();
+}
+function vupPaintList(){
+  const el=document.getElementById('vupList'); if(!el) return;
+  if(!vupKey()){
+    el.innerHTML=`<div class="vup-s">영상함 열쇠를 한 번만 넣으면 이 기기가 기억해요.</div>
+      <form onsubmit="vupSetKey();return false;"><input class="vup-in" id="vupKeyIn" type="password" autocomplete="off" placeholder="영상함 열쇠" aria-label="영상함 열쇠"><button class="vup-btn wide">열기</button></form>${VUP.listMsg?`<div class="vup-warn" style="margin:8px 0 0;">${esc(VUP.listMsg)}</div>`:''}`;
+    return;
+  }
+  let h=''; const it=VUP.items;
+  if(VUP.listMsg) h+=`<div class="vup-s">${esc(VUP.listMsg)}</div>`;
+  if(it){
+    h+=`<div class="vup-s">${it.length}개 · ${vupMB(VUP.used)} / ${vupMB(VUP.max)} 사용. 받은 영상은 지워 주세요.</div>`;
+    if(!it.length) h+='<div style="padding:12px 0;">아직 올라온 영상이 없어요.</div>';
+    it.forEach((v,i)=>{ const d=new Date(v.ts);
+      h+=`<div class="vup-row"><div><b>${esc(v.memo||v.name)}</b><span class="vup-s">${esc(v.by)} · ${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} · ${vupMB(v.size)}</span></div>
+        <a class="vup-btn" href="${esc(v.url).replace(/"/g,'&quot;')}" rel="noopener">받기</a><button class="vup-btn sub" onclick="vupDel(${i})">지우기</button></div>`; });
+    h+='<div class="vup-s" style="margin-top:8px;">아이폰·아이패드는 받은 영상이 <b>파일 앱 → 다운로드</b>에 들어가요. 거기서 공유 → 비디오 저장을 누르면 사진 앱에 저장돼요.</div>';
+  }
+  h+='<button class="vup-btn sub" style="margin-top:10px;" onclick="vupLoad()">새로고침</button>';
+  el.innerHTML=h;
+}
+function vupSetKey(){ const v=(document.getElementById('vupKeyIn').value||'').trim(); if(!v) return; try{ localStorage.setItem(VUP_KEY,v); }catch(e){} vupLoad(); }
+async function vupDel(i){
+  const v=VUP.items&&VUP.items[i]; if(!v||!confirm('"'+(v.memo||v.name)+'" 영상을 지울까요?\n지우면 다시 받을 수 없어요.')) return;
+  try{ await vupApi('/item?key='+encodeURIComponent(v.key),{method:'DELETE',headers:{'X-Admin-Key':vupKey()}}); }catch(e){ alert('지우지 못했어요. 다시 눌러 주세요.'); }
+  vupLoad();
+}
+
 function lockedView(){
   return `<div class="locked-msg"><div class="ic">🔒</div>
     이 페이지는 <b>WAVE FC 회원</b>만 볼 수 있어요.<br>
