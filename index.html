@@ -1853,6 +1853,10 @@
   .vup-warn{background:#fff6dd;border:1px solid #f0d58a;border-radius:6px;padding:9px 11px;font-size:12px;color:#6b5200;margin-bottom:12px;}
   .vup-row{display:flex;gap:10px;align-items:center;padding:11px 0;border-top:1px solid var(--line);}
   .vup-row>div:first-child{flex:1;min-width:0;}
+  .vup-row:has(.vup-ios){flex-wrap:wrap;}
+  .vup-row:has(.vup-ios)>div:first-child{flex:1 1 0;}
+  .vup-ios{flex:1 0 100%;display:flex;gap:8px;}
+  .vup-ios .vup-btn{flex:1;}
   .vup-row b{display:block;font-size:14px;overflow-wrap:anywhere;}
   .vup-row .vup-btn{padding:0 13px;font-size:13px;flex:none;}
   /* ===== 0828_54 휴대폰 스냅·멤버·공부·질문 ===== */
@@ -6787,6 +6791,13 @@ async function vupLoad(){
   catch(e){ VUP.items=null; if(e.status===401){ try{ localStorage.removeItem(VUP_KEY); }catch(_){} } VUP.listMsg=VUP_ERR[e.code]||'목록을 못 불러왔어요. 인터넷을 확인해 주세요.'; }
   vupPaintList();
 }
+// (0828_89) 카톡 등 다른 앱 안에서 열린 창은 아이폰에서 큰 파일이 안 받아질 수 있어, 서명된 주소를 진짜 사파리로 넘김.
+function vupIOS(){ return /iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1); }
+function vupCopy(i){
+  const v=VUP.items&&VUP.items[i]; if(!v) return;
+  const no=()=>prompt('아래 주소를 길게 눌러 복사한 뒤, 사파리 주소창에 붙여 넣어 주세요.',v.url);
+  try{ navigator.clipboard.writeText(v.url).then(()=>alert('복사했어요!\n사파리를 열고 주소창에 붙여 넣으면 받아져요.\n(주소는 12시간 동안만 돼요. 다른 사람에게 보내지 마세요.)'),no); }catch(e){ no(); }
+}
 function vupPaintList(){
   const el=document.getElementById('vupList'); if(!el) return;
   if(!vupKey()){
@@ -6794,14 +6805,15 @@ function vupPaintList(){
       <form onsubmit="vupSetKey();return false;"><input class="vup-in" id="vupKeyIn" type="password" autocomplete="off" placeholder="영상함 열쇠" aria-label="영상함 열쇠"><button class="vup-btn wide">열기</button></form>${VUP.listMsg?`<div class="vup-warn" style="margin:8px 0 0;">${esc(VUP.listMsg)}</div>`:''}`;
     return;
   }
-  let h=''; const it=VUP.items;
+  let h=''; const it=VUP.items, ios=vupIOS();
   if(VUP.listMsg) h+=`<div class="vup-s">${esc(VUP.listMsg)}</div>`;
   if(it){
     h+=`<div class="vup-s">${it.length}개 · ${vupMB(VUP.used)} / ${vupMB(VUP.max)} 사용. 받은 영상은 지워 주세요.</div>`;
     if(!it.length) h+='<div style="padding:12px 0;">아직 올라온 영상이 없어요.</div>';
     it.forEach((v,i)=>{ const d=new Date(v.ts);
       h+=`<div class="vup-row"><div><b>${esc(v.memo||v.name)}</b><span class="vup-s">${esc(v.by)} · ${d.getMonth()+1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')} · ${vupMB(v.size)}</span></div>
-        <a class="vup-btn" href="${esc(v.url).replace(/"/g,'&quot;')}" rel="noopener">받기</a><button class="vup-btn sub" onclick="vupDel(${i})">지우기</button></div>`; });
+        <a class="vup-btn" href="${esc(v.url).replace(/"/g,'&quot;')}" rel="noopener">받기</a><button class="vup-btn sub" onclick="vupDel(${i})">지우기</button>${ios?`<div class="vup-ios"><a class="vup-btn" href="x-safari-${esc(v.url).replace(/"/g,'&quot;')}">사파리로 받기</a><button class="vup-btn sub" onclick="vupCopy(${i})">주소 복사</button></div>`:''}</div>`; });
+    if(ios&&it.length) h+='<div class="vup-warn" style="margin:8px 0 0;"><b>받기</b>를 눌러도 반응이 없으면 <b>사파리로 받기</b>를 눌러 주세요. 그것도 안 되면 <b>주소 복사</b> 후 사파리 주소창에 붙여 넣어 주세요.</div>';
     h+='<div class="vup-s" style="margin-top:8px;">아이폰·아이패드는 받은 영상이 <b>파일 앱 → 다운로드</b>에 들어가요. 거기서 공유 → 비디오 저장을 누르면 사진 앱에 저장돼요.</div>';
   }
   h+='<button class="vup-btn sub" style="margin-top:10px;" onclick="vupLoad()">새로고침</button>';
